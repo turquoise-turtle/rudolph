@@ -13,8 +13,8 @@ package fleet_test
 //   - Incomplete: PostflightAt empty, PreflightAt at least 30 minutes old and newer than the stale threshold.
 //   - Mode: the reported ClientMode differs from the one Rudolph intends now (temporary while it lasts, own, strictest
 //     of the Mac's groups, global, default MONITOR, as preflight resolves it), and the Mac is not Stale.
-//   - Rules: RulesProcessed < RulesReceived on a sync with a postflight (Reason NotApplied), or its RulesHashAfterSync
-//     differs from the majority of Macs with the same MachineRulesTracked digest (Reason Outlier).
+//   - Rules: RulesProcessed < RulesReceived on a sync with a postflight (Reason NotApplied). Rules hashes are never
+//     compared across Macs (rules_hash_not_compared_integration_test.go).
 //   - SIP: SIPStatus present and not 0; Flags is the value in hex ("0x7f").
 //   - Version: the Santa release is below the minimum Santa version (FleetHealth / Config's MinSantaVersion, else
 //     fleethealth.DefaultMinSantaVersion "2026.9"; compared numerically; none when it is "off", see
@@ -27,7 +27,7 @@ package fleet_test
 // MachineID, Hostname and SerialNum (left out when the Mac reports none), LastSeen (sensor data Time), LastCompleted
 // (left out when none), ExpiresAfter (now + 3 days) and the category's detail: Stale Never; Incomplete
 // SyncsWithoutPostflight and Never; Mode Reported, Intended (MONITOR, LOCKDOWN, STANDALONE) and Source (temporary,
-// own, group:<name>, global, default); Rules Reason, RulesReceived, RulesProcessed, Hash, ExpectedHash; SIP Flags;
+// own, group:<name>, global, default); Rules Reason, RulesReceived, RulesProcessed, Hash (when the Mac reported one); SIP Flags;
 // Version SantaVersion.
 //
 // Pointer: Snapshot, GeneratedAt (RFC 3339), Macs, Attention (Macs in at least one category), Health (map of the six
@@ -325,53 +325,6 @@ func TestFleet_RulesNotAppliedNeedsAPostflight(t *testing.T) {
 		if _, ok := got[m.id]; ok {
 			t.Errorf("%s is listed under Rules", m.hostname)
 		}
-	}
-}
-
-// Macs with the same MachineRulesTracked digest are sent the same rules, so they should report the same hash after
-// a completed sync. The majority is the hash more than half of at least three such Macs report (postflight in the
-// last 24 hours); a Mac is an outlier when its hash differs. With a rules feed row, only Macs that completed a sync
-// more than 10 minutes after it take part (outlier_after_rule_change_integration_test.go); this fleet has none.
-func TestFleet_RulesHashOutliers(t *testing.T) {
-	reset(t)
-	base := now.Add(-2 * time.Hour)
-	var macs []mac
-	add := func(id int, digest, hash string, postflight time.Time) mac {
-		m := mac{id: machineID(id), hostname: "m" + machineID(id)[:8], digest: digest, rulesHash: hash, rulesReceived: 3, rulesProcessed: 3,
-			preflightAt: postflight.Add(-time.Minute), postflightAt: postflight}
-		macs = append(macs, m)
-		return m
-	}
-	// Digest d1: three agree on h1; the fourth reports h2: outlier.
-	add(1, "d1", "h1", base)
-	add(2, "d1", "h1", base.Add(time.Minute))
-	add(3, "d1", "h1", base.Add(2*time.Minute))
-	outlier := add(4, "d1", "h2", base.Add(11*time.Minute))
-	// Digest d3: a 2-2 split has no majority.
-	add(9, "d3", "k1", base)
-	add(10, "d3", "k1", base)
-	add(11, "d3", "k2", base.Add(time.Hour))
-	add(12, "d3", "k2", base.Add(time.Hour))
-	// Digest d4: two Macs only.
-	add(13, "d4", "j1", base)
-	add(14, "d4", "j2", base.Add(time.Hour))
-	// dirty and empty digests are never judged.
-	for i, digest := range []string{"dirty", "dirty", "dirty", "dirty", "", "", "", ""} {
-		hash := "x1"
-		if i%4 == 3 {
-			hash = "x2"
-		}
-		add(20+i, digest, hash, base.Add(time.Duration(i)*time.Hour/4))
-	}
-	seed(t, macs...)
-	run(t)
-	listed := rows(t, mustPointer(t), "Health#Rules")
-	if len(listed) != 1 || s(listed[0], "MachineID") != outlier.id {
-		t.Fatalf("Rules lists %v, want only %s", sks(listed), outlier.id)
-	}
-	row := listed[0]
-	if s(row, "Reason") != "Outlier" || s(row, "Hash") != "h2" || s(row, "ExpectedHash") != "h1" {
-		t.Errorf("outlier row Reason %q Hash %q ExpectedHash %q, want Outlier, h2, h1", s(row, "Reason"), s(row, "Hash"), s(row, "ExpectedHash"))
 	}
 }
 
