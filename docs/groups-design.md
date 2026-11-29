@@ -21,7 +21,7 @@ Rejected alternative: a feed per group with a cursor per group per Mac. It only 
 
 | Row | Keys | Attributes | Written by |
 |---|---|---|---|
-| Group registry | `GroupRegistry` / `Current` | `Groups`: name → {`Description`, `AcceptReported`, `RulesVersion`, `CreatedAt`, `RulesChangedAt` (when the group's rules last changed, RFC 3339 UTC; absent until the first change after the release that added it; read by the fleet job, see [fleet-health.md](fleet-health.md#rules-hash-outliers))}; `MembershipVersion`; `DataType=GroupRegistry` | CLI |
+| Group registry | `GroupRegistry` / `Current` | `Groups`: name → {`Description`, `AcceptReported`, `RulesVersion`, `CreatedAt`, `RulesChangedAt` (when the group's rules last changed, RFC 3339 UTC; absent until the first change after the release that added it; shown by `rudolph group get`, and no longer used by the fleet job, see [fleet-health.md](fleet-health.md#why-rules-hashes-are-not-compared))}; `MembershipVersion`; `DataType=GroupRegistry` | CLI |
 | Group rule | `GroupRules#<group>` / `<RuleType>#<identifier>` | rule fields as on global rules, `Description`, `Group`, `DataType=GroupRule`; no feed row, no `GlobalRulePolicy` | CLI, in a transaction that bumps the group's `RulesVersion` and stamps its `RulesChangedAt` |
 | Machine groups | `Machine#<id>` / `Groups` | `Assigned` (string set, CLI), `Reported` (normalised, registered groups that accept reported membership), `UpdatedAt` | CLI and preflight, separate attributes |
 | Reported groups | `Machine#<id>` / `ReportedGroups` | `PrimaryUserGroups` as reported, `Time`, `ExpiresAfter` (90 days) | preflight, only when the list changes |

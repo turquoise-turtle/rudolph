@@ -202,7 +202,7 @@ Health list rows, `FleetSnapshot#<snapshot ID>#Health#<category>`. Every row has
 | `Stale` | last completed sync as `20060102T150405Z` (`00000000T000000Z` when none), `#`, machine ID | `Never` (boolean) |
 | `Incomplete` | preflight time in the same form, `#`, machine ID | `SyncsWithoutPostflight`, `Never` |
 | `Mode` | machine ID | `Reported`, `Intended` (`MONITOR`, `LOCKDOWN`, `STANDALONE`), `Source` (`temporary`, `own`, `group:<name>`, `global`, `default`) |
-| `Rules` | machine ID | `Reason` (`NotApplied` or `Outlier`), `RulesReceived`, `RulesProcessed`, `Hash`, `ExpectedHash` (outliers only) |
+| `Rules` | machine ID | `Reason` (`NotApplied`), `RulesReceived`, `RulesProcessed`, `Hash` (when the Mac reported one) |
 | `SIP` | machine ID | `Flags` (hex, `0x7f`) |
 | `Version` | release as `2026.08`, `#`, machine ID | `SantaVersion` |
 
