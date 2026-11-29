@@ -753,7 +753,7 @@ The fleet job no longer reads `FLEET_MIN_SANTA_VERSION`. **If you never set that
 - **Rolling back.** The previous fleet job ignores the stored attribute and uses `FLEET_MIN_SANTA_VERSION` or `2026.9` again, and has no `off`. The attribute can stay in the item.
 
 ### 33. Rules hash outliers after a rule change
-This applies to every existing deployment. The fleet job used to take, as the expected rules hash, the one most Macs with the same rules digest reported in the last 24 hours. Two things went wrong with that, and both listed Macs that were up to date under `Rules` as an `Outlier`. See [Rules hash outliers](fleet-health.md#rules-hash-outliers).
+This applies to every existing deployment. The fleet job used to take, as the expected rules hash, the one most Macs with the same rules digest reported in the last 24 hours. Two things went wrong with that, and both listed Macs that were up to date under `Rules` as an `Outlier`. Step 36 removed the check: see [Why rules hashes are not compared](fleet-health.md#why-rules-hashes-are-not-compared).
 
 - **After a global rule change** that fewer than half of the Macs had synced since (a rule changed late in the day, most laptops shut, the job running overnight), the old hash won. The job now reads the newest row of the rules feed (the store table's `RulesFeed` partition) and only compares Macs whose sync completed more than 10 minutes after it.
 - **With group rules.** The digest covers which rules a Mac is sent, not their policies, so two groups with a rule for the same identifier and different policies were compared with each other, and a group rule edited in place was not seen as a change at all. The job now compares a Mac only with Macs in the same groups, and every change to a group's rules (`rudolph rule ... --group`, `rule remove ... --group`, and the same from rudolph-web) stamps `RulesChangedAt` on the group's entry in the registry item (`GroupRegistry` / `Current`). A group rule change counts like a feed row for the Macs of that group.
@@ -771,7 +771,7 @@ This applies to every existing deployment. The fleet job used to take, as the ex
 - **Rolling back.** The previous fleet job does not read `RulesFeed`; the extra permission can stay. Older code ignores `RulesChangedAt` and leaves it in place.
 
 ### 34. Automatic clean syncs for rules hash outliers (withdrawn)
-This release was withdrawn by step 35. A clean sync does not reliably bring an outlier back to the majority's hash (see the rule order limit in [Rules hash outliers](fleet-health.md#rules-hash-outliers)). If you have not deployed it, skip to step 35, which then changes nothing.
+This release was withdrawn by step 35. A clean sync does not reliably bring an outlier back to the majority's hash (Santa hashes its rules in the order a Mac wrote them: see [Why rules hashes are not compared](fleet-health.md#why-rules-hashes-are-not-compared)). If you have not deployed it, skip to step 35, which then changes nothing.
 
 ### 35. Withdrawing automatic clean syncs
 This applies to deployments that deployed step 34; on others it changes nothing. The fleet job no longer requests clean syncs and again lists every rules hash outlier, as after step 33.
@@ -782,3 +782,16 @@ This applies to deployments that deployed step 34; on others it changes nothing.
 - **Leftovers are harmless.** Configuration items of Macs the job requested a clean sync for keep the attributes `AutoCleanSyncFor`, `AutoCleanSyncAt` and `AutoCleanSyncRequest`, and `FleetHealth`/`Config` keeps `AutoCleanSync` if it was turned off. This release ignores them, and a requested clean sync still pending is performed like any other. `config set --machine` drops them from a Mac's item; nothing else needs cleaning up.
 - **The pointer and rows** no longer carry `CleanSyncsRequested`, `CleanSyncsPending` or `AfterCleanSync`. Audit entries the job wrote (`fleet.clean_sync`, actor `job:fleet`) stay in the trail.
 - **rudolph-web** needs no change.
+
+### 36. Rules hash outliers removed
+This applies to every existing deployment. The fleet job no longer compares rules hashes across Macs, so the `Outlier` reason is gone from the `Rules` list. Santa's rules hash is meant for one Mac across its own syncs, never for comparing Macs: Santa reads its rules unsorted, so Macs holding identical rules can report different hashes, and the check listed healthy Macs. See [Why rules hashes are not compared](fleet-health.md#why-rules-hashes-are-not-compared).
+
+**Deploy with `make deploy`**, which applies the Terraform and updates the Lambda code together:
+
+- **An IAM change to the fleet job's role.** The `Query` statement on the store table in the fleet role's policy (`aws_iam_role_policy.fleet`, built in `fleet.tf`) loses the `RulesFeed` partition that step 33 added, leaving `Machine#*` and `GlobalRules`. Nothing else in the role changes, and no other role changes. `terraform plan` shows one policy updated in place.
+- **What you will see.** From the first run after the deploy the `Rules` list holds `NotApplied` rows only, and no row carries `ExpectedHash`, so `Health.Rules` and `Attention` on the pointer can drop. `NotApplied` rows are unchanged, with the Mac's own `Hash`. The `Outlier` rows of earlier snapshots disappear from the lists at that run, when the pointer moves to the new snapshot; DynamoDB deletes them within days.
+- **To check a Mac's rules**, compare its `santactl status` rule counts by type (transitive rules aside) with those of a healthy Mac that is sent the same rules.
+- **`RulesChangedAt` stays.** The CLI and rudolph-web still stamp it on a group's registry entry and `rudolph group get <group>` still shows it; the fleet job no longer reads it. The log lines `rules hash outliers not checked in this run` are gone with the check.
+- **Cost.** One `Query` and one `GetItem` fewer a run, about a read unit.
+- **No migration.** The pointer keeps its attributes and nothing stored needs cleaning up.
+- **Rolling back.** The previous fleet job reads `RulesFeed`, so roll back with `make deploy` of the previous release, not the function's code alone: without the permission its runs fail and the pointer stays where it is.

@@ -18,7 +18,7 @@ A Mac can be in several categories. The pointer's `Attention` counts the Macs in
 | `Stale` | its last completed sync is more than the stale threshold ago (10 days unless changed, see [Holiday mode](#the-stale-threshold-and-holiday-mode)), or there is none on record (`Never`). Exactly the threshold is not stale. | last completed sync, oldest first; Macs that never completed one before the others |
 | `Incomplete` | its current sync has no postflight, its preflight is at least 30 minutes old and not older than the stale threshold: the Mac reaches Rudolph but does not finish. | preflight time, oldest first |
 | `Mode` | the client mode the Mac last reported differs from the one Rudolph intends for it now, and the Mac is not `Stale`. | machine ID |
-| `Rules` | its last sync completed but applied fewer rules than it received (`Reason` `NotApplied`), or its rules hash differs from what most Macs with the same rules report (`Reason` `Outlier`). | machine ID |
+| `Rules` | its last sync completed but applied fewer rules than it received (`Reason` `NotApplied`, the only reason: see [Why rules hashes are not compared](#why-rules-hashes-are-not-compared)). | machine ID |
 | `SIP` | it reports System Integrity Protection flags other than 0. `Flags` is the value in hex, for example `0x7f`. A Mac that reports none, or 0, has SIP fully on. | machine ID |
 | `Version` | its Santa release is below the minimum Santa version: `2026.9` unless changed with `rudolph fleet min-santa-version`, which can also turn the list `off` (see [The minimum Santa version](#the-minimum-santa-version)). Releases compare as numbers, so 2026.10 is newer than 2026.9. | release, oldest first |
 
@@ -33,33 +33,14 @@ Details that matter when reading a list:
 - **Version unknown.** A Mac with an empty or unparseable Santa version is counted in `VersionUnknown` and not listed. It is counted while the minimum Santa version is `off` too: it says the Mac's data is poor, not that its release is old.
 - **Macs without a serial number or hostname** are walked and listed like any other; their rows leave those fields out.
 
-### Rules hash outliers
+### Why rules hashes are not compared
 
-Rudolph does not compute the hash Santa should report, so the job compares Macs with each other. Macs that are sent the same rules should report the same hash after a completed sync. The job takes two Macs to have the same rules when their sync state has the same digest of machine and group rules (`MachineRulesTracked`) and they are in the same groups.
+The `Rules` list used to have a second reason, `Outlier`: a Mac whose rules hash differed from the one most Macs sent the same rules reported. It was removed, because the check listed healthy Macs and could not be made reliable.
 
-- Only Macs whose current sync completed in the last 24 hours and reported a hash are compared. Macs whose digest is empty or marked dirty are left out.
-- **A Mac is only compared with Macs in the same groups.** The digest covers which rules a Mac is sent (their type and identifier), not their policies. Two groups can each have a rule for the same identifier, one allowing it and one blocking it: their Macs have the same digest and, rightly, different hashes. So a set is the Macs with the same digest and the same effective groups, the groups the job also uses for the readiness lists (`rudolph:ungrouped` for a Mac in none).
-- Only Macs that have synced since the last rule change of their set are compared. That is the latest of:
-  - the last global rule change. Every global rule that is added, changed or removed writes a row to the rules feed (the store table's `RulesFeed` partition), and the job reads the newest one, once a run;
-  - the last change to the rules of each of the set's groups. Every group rule that is added, replaced or removed stamps the time on the group's registry entry as `RulesChangedAt`, in the same transaction as the rule. The feed does not record group rules, and editing a group rule in place (a new policy) does not change the digest either, so this stamp is the only sign of it.
-- A Mac takes part when its sync completed more than 10 minutes after that time. A Mac that last synced before it has not had the change yet, and one that synced within the 10 minutes may or may not have been sent it (the stamps are the clock of whoever made the change), so neither is counted or listed.
-- When the rules feed has no row (a fresh install, or no global rule change in the 90 days a feed row lives) and none of the set's groups has a `RulesChangedAt`, every Mac of the first bullet in the set takes part.
-- In each set of at least three Macs that take part, the majority hash is the one more than half of them report. A two-all split has no majority.
-- A Mac that takes part is an outlier when its hash differs from the majority's. `ExpectedHash` is the majority's.
-- A Mac already listed as `NotApplied` is not listed a second time.
-
-Limits of this check, which make `Outlier` a prompt to look, not proof:
-
-- **Rule order.** Santa (2026.8 to 2026.10 at least) hashes its execution rules in the order the Mac wrote them, not sorted, so Macs holding exactly the same rules can report different hashes. A rule added by a normal sync goes to the end of the Mac's table, a rule sent again (such as within the 10-minute look-back after a clean sync) moves to the end, and a clean sync, including the periodic one every 7 to 17 days, writes every rule in Rudolph's order. Macs therefore fall into groups by when they last clean-synced relative to each rule change, and whichever group is larger sets `ExpectedHash`. A clean sync does not reliably clear an outlier: it moves the Mac into the clean-sync order, which may or may not be the majority's. Before acting on an `Outlier`, compare `santactl status` rule counts by type (transitive rules excepted) with a Mac that has `ExpectedHash`: when they match, the Mac very likely holds the right rules. Sorting before hashing is proposed upstream in northpolesec/santa#1272.
-- A Mac with rules nobody shares cannot be judged. `NotApplied` still covers it.
-- **Sets are smaller than they could be.** Groups split the sets whether or not they have rules: Macs with identical rules in two groups that have no rules at all are still two sets. That only means fewer checks, as each set needs three Macs; it never lists a Mac wrongly.
-- **After a rule change the check starts again.** Until at least three Macs of a set have completed a sync more than 10 minutes after the change, none of them is judged, so on a fleet whose global rules change every day, the Macs that sync rarely are seldom compared. A change to a group's rules only restarts the sets that include the group. A Mac that is ahead is no longer listed as one that is wrong: Macs that have not synced since the change are not counted towards the majority.
-- **Groups without `RulesChangedAt`.** A group registered before the release that added the stamp (upgrade step 33) has none until its rules next change, and a group that has never had a rule has none either. The job reads that as "no group rule change on record". If a group rule was edited in place shortly before the upgrade, the group's Macs that have synced since can be listed against those that have not, or the other way round, until they have all synced or dropped out of the 24 hours: for up to a day.
-- **Machine rules with different policies.** Two Macs in the same groups, each with a machine rule for the same identifier but with different policies, still share a digest and are compared. Machine rule changes are not stamped either: a machine rule replaced in place is not seen as a change. Both only matter when at least three Macs in the same groups have machine rules for exactly the same identifiers.
-- **A Mac that changed groups** is compared with the Macs of its new groups straight away, with the hash of its last sync. When the old and new groups have rules for the same identifiers with different policies, it can be listed until it next syncs.
-- **A feed row edited by hand.** If the newest `RulesFeed` row's sort key does not start with a time, the job cannot tell when the rules last changed. It skips the outlier check for that run and logs `rules hash outliers not checked in this run`, rather than comparing every Mac and listing the ones that are up to date. `NotApplied` is unaffected.
-- **A registry entry edited by hand.** If a group's `RulesChangedAt` is not a time, the job skips the sets that include that group for that run, for the same reason, and logs `rules hash outliers not checked in this run for Macs in group "<name>"`. Other sets are judged as usual. Changing one of the group's rules writes a good stamp again.
-- Transitive rules, which Santa creates locally, do not change a Mac's hash: Santa leaves them out of it.
+- **Santa's rules hash is for one Mac across its own syncs, never for comparing Macs with each other.** Santa's maintainers confirmed this. Rudolph still uses it that way: a hash that changed by the next preflight shows the Mac applied the sync before (see [Postflight](sync.md#postflight)).
+- **Identical rules can hash differently.** Santa (2026.8 to 2026.10 at least) reads its rules unsorted and hashes them in the order the Mac wrote them. A rule added by a normal sync goes to the end of the Mac's table, a rule sent again (such as within the 10-minute look-back after a clean sync) moves to the end, and a clean sync, including the periodic one every 7 to 17 days, writes every rule in Rudolph's order. Two Macs holding exactly the same rules therefore report different hashes depending on when each last clean-synced, and a clean sync does not reliably make them agree.
+- **To check a Mac's rules**, compare its `santactl status` rule counts by type with those of a healthy Mac that is sent the same rules. Leave transitive rules aside: Santa creates them locally, so their count differs from Mac to Mac. When the counts match, the Mac very likely holds the right rules.
+- **`NotApplied` is unchanged**, and its rows still carry the Mac's own `Hash` when it reported one. Compare it only with what the same Mac reported before.
 
 ## The stale threshold and holiday mode
 
@@ -171,8 +152,7 @@ The sync token is shared by the fleet, and whoever holds it can already write se
 2. It lists every Mac by paging the store table's `DataType_MachineID` index for sensor data rows. It never scans. Above `FLEET_MAX_MACS` it fails before writing anything.
 3. For each Mac, 32 at a time, it reads the Mac's configuration, sensor data, groups and sync state with one `Query` of the Mac's partition and, unless the Mac is Locked, its unknown markers with one `Query` limited to 1,001 rows. It then writes the Mac's rows with `BatchWriteItem`.
 4. The global rules' sort keys are read once, when the first Mac has an unknown binary to check. A fleet that is all in Lockdown never reads them.
-5. After the walk it reads the newest row of the rules feed (one `Query` of `RulesFeed`, newest first, limited to one row) and the group registry again (one `GetItem`, for each group's `RulesChangedAt`), settles the rules hash outliers among the Macs that synced since, and writes their rows.
-6. It writes the pointer, on the condition that the stored pointer is absent or names an older snapshot. Snapshot IDs sort by time.
+5. It writes the pointer, on the condition that the stored pointer is absent or names an older snapshot. Snapshot IDs sort by time.
 
 - **A reader never sees half a snapshot**: every row is written before the pointer.
 - **A failed run changes nothing**: the pointer stays on the previous snapshot, and the function returns the error, which Lambda counts in `Errors`. The next day's run starts again from scratch, so failed runs are not retried.
@@ -190,7 +170,7 @@ The job has its own role, `PREFIX_rudolph_fleet_role`, with every statement limi
 | Resource | Actions | Partitions |
 |---|---|---|
 | store table index `DataType_MachineID` | `Query` | `SensorData` |
-| store table | `Query` | `Machine#*`, `GlobalRules`, `RulesFeed` |
+| store table | `Query` | `Machine#*`, `GlobalRules` |
 | store table | `GetItem` | `GroupRegistry`, `GlobalConfig`, `FleetHealth` |
 | events table | `Query` | `UnknownSeen#*` |
 | events table | `PutItem`, `BatchWriteItem` | `FleetSnapshot#*`, `FleetPointer` |
@@ -225,7 +205,7 @@ fleet: macs=1000 rules=1200 attention=41 stale=30 incomplete=2 ready=310 locked=
 ## Limits
 
 - **Time.** The function has the Lambda maximum of 900 seconds. A run is about two reads and one write call a Mac, 32 Macs at a time, with rows paced at 1,000 a second: a few seconds for 1,000 Macs, about 5 minutes for 100,000. `FLEET_MAX_MACS` (default 250,000) is where a run stops fitting; past it the walk would have to be split across invocations, which is not built.
-- **Memory.** 256 MB. A run holds every machine ID (about 60 bytes each), the global rules' sort keys (about 10 MB for 80,000 rules) and, for the hash check, a sample of about 200 bytes for each Mac that completed a sync in the last day. Rows are written as the walk goes and never held. Compare `macs=` and `rules=` in the log line with `Max Memory Used` on the `REPORT` line, and raise `memory_size` in `fleet.tf` if that nears the limit. This has not been measured at 100,000 Macs.
+- **Memory.** 256 MB. A run holds every machine ID (about 60 bytes each) and the global rules' sort keys (about 10 MB for 80,000 rules). Rows are written as the walk goes and never held. Compare `macs=` and `rules=` in the log line with `Max Memory Used` on the `REPORT` line, and raise `memory_size` in `fleet.tf` if that nears the limit. This has not been measured at 100,000 Macs.
 - **A Mac's partition is read whole.** A Mac that reports hundreds of long directory groups has a large reported-groups item, which costs that Mac up to 8 read units instead of half of one.
 - **Group and machine rules are not counted** towards pending, and neither are certificate or CDHash rules, so a fleet that allows software mostly through those will look less ready than it is.
 

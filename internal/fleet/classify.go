@@ -2,9 +2,7 @@ package fleet
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -47,15 +45,10 @@ const (
 	scopeAll = "All"
 
 	reasonNotApplied = "NotApplied"
-	reasonOutlier    = "Outlier"
 
 	// postflightGrace is how long after its preflight a sync without a postflight is still simply in progress; the
 	// web view's machine page uses the same 30 minutes.
 	postflightGrace = 30 * time.Minute
-	// hashWindow limits the outlier check to Macs that completed a sync recently: an older hash says little about the
-	// Mac now. It does not by itself mean the Mac has the current rules; the newest rule change of the Mac's set
-	// decides that (ruleChanges.of, settleOutliers).
-	hashWindow = 24 * time.Hour
 
 	orderLayout = "20060102T150405Z"
 	noOrder     = "00000000T000000Z"
@@ -201,7 +194,7 @@ func (r report) bucket(u unknownCounts) string {
 	return bucketReady
 }
 
-// categories returns the health categories the Mac is listed in during the walk (a hash outlier is added afterwards).
+// categories returns the health categories the Mac is listed in.
 func (r report) categories() []string {
 	var listed []string
 	for category, in := range map[string]bool{
@@ -320,162 +313,5 @@ func (r *run) readinessRow(m *machine, rep report, u unknownCounts, bucket strin
 	if bucket == bucketUnmeasured {
 		item["Why"] = str(rep.why)
 	}
-	return item
-}
-
-// hashSample is what the outlier check keeps of a Mac that completed its current sync in the last day, and enough to
-// write its row should it turn out to be an outlier: a run holds one for most Macs, so it is kept small.
-type hashSample struct {
-	id, hostname, serial, lastSeen string
-	hash                           string
-	postflight                     time.Time
-	received, processed            int
-	// attention is set when the Mac is already in a health category; listed is set when that category is Rules.
-	attention, listed bool
-}
-
-// hashSample returns the Mac's sample, and false when it cannot be judged: no completed sync in the last day, no
-// hash reported, or a rules digest that says nothing about what the Mac was sent (empty, or one of the dirty values).
-func (r report) hashSample(m *machine, now time.Time) (hashSample, bool) {
-	if m.state == nil || m.state.PostflightAt == "" || m.state.RulesHashAfterSync == "" {
-		return hashSample{}, false
-	}
-	digest := m.state.MachineRulesTracked
-	if digest == "" || strings.HasPrefix(digest, syncstate.MachineRulesTrackedDirty) {
-		return hashSample{}, false
-	}
-	post, err := clock.ParseRFC3339(m.state.PostflightAt)
-	if err != nil || now.Sub(post) > hashWindow {
-		return hashSample{}, false
-	}
-	return hashSample{
-		id: m.id, hostname: m.sensor.Hostname, serial: m.sensor.SerialNum, lastSeen: m.sensor.Time,
-		hash: m.state.RulesHashAfterSync, postflight: post,
-		received: m.state.RulesReceived, processed: m.state.RulesProcessed, listed: r.notApplied,
-	}, true
-}
-
-// outlier is a Mac whose rules hash differs from the one most Macs in its ruleSet report.
-type outlier struct {
-	hashSample
-	expected string
-}
-
-// ruleSet names the Macs whose hashes can be compared: those sent the same rules. The digest alone does not say that.
-// MachineRulesTracked covers the sort keys of the machine and group rules a Mac is sent, not their policies, so two
-// groups with a rule for the same identifier and different policies give their Macs one digest and two hashes; the
-// larger group's hash would then be "expected" of the smaller group's Macs. The effective groups, as worked out for
-// the readiness scopes, tell those apart.
-type ruleSet struct {
-	digest string
-	// groups is the Mac's effective groups, sorted and joined with groupSeparator.
-	groups string
-}
-
-// groupSeparator cannot occur in a group name.
-const groupSeparator = "\x00"
-
-func groupsKey(effective []string) string { return strings.Join(effective, groupSeparator) }
-
-// ruleChanges is when the rules Macs are sent last changed, as far as the store records it.
-type ruleChanges struct {
-	// feed is the stamp of the newest rules feed row, the newest global rule change; zero when the feed has no row.
-	feed time.Time
-	// groups holds each group's RulesChangedAt. A group without one is not in the map and counts as never changed:
-	// it was registered before the stamp existed and its rules have not changed since, or it has never had a rule.
-	groups map[string]time.Time
-	// unreadable holds the groups whose RulesChangedAt is there but is not a time.
-	unreadable map[string]bool
-}
-
-// of returns the newest change to the rules of the Macs in set: the latest of the newest global rule change and the
-// last rule change of each of the set's groups. Zero means no change on record.
-//
-// judge is false when one of the set's groups has a RulesChangedAt that cannot be read, which only an entry edited by
-// hand has. The set is then left out of this run, for the reason lastRuleChange skips the whole check on an
-// unreadable feed row: reading it as "no change" would compare Macs that synced before a real change with those that
-// synced after it, and list the ones that are up to date. Other sets are not affected.
-func (c ruleChanges) of(set ruleSet) (at time.Time, judge bool) {
-	at = c.feed
-	for _, group := range strings.Split(set.groups, groupSeparator) {
-		if c.unreadable[group] {
-			return time.Time{}, false
-		}
-		if changed := c.groups[group]; changed.After(at) {
-			at = changed
-		}
-	}
-	return at, true
-}
-
-// settleOutliers finds the hash outliers. Macs in the same ruleSet (the same MachineRulesTracked digest and the same
-// effective groups) are sent the same rules, so after a completed sync they should report the same hash. Only Macs
-// whose postflight is more than syncstate.FeedSyncCursorOverlap after the set's newest rule change (ruleChanges.of)
-// take part, in the count and as outliers alike: a Mac that has not synced since then reports the hash of the rules
-// before the change, and when such Macs are the majority (a rule changed late in the day, most laptops shut) counting
-// them would make the stale hash the expected one and list every Mac that is up to date. Within the overlap a sync
-// may or may not have been sent a global change, and a group's stamp is the clock of whoever wrote the rule, which
-// may be a few minutes off. When no change is on record for a set, every sample in it takes part.
-//
-// In each set of at least three Macs that take part, the majority hash is the one more than half report, and a Mac
-// reporting another is an outlier. A Mac already listed under Rules is not listed twice.
-//
-// What this still cannot tell apart: two Macs in the same groups with machine rules for the same identifier and
-// different policies share a ruleSet, and a machine rule replaced in place leaves no stamp.
-func settleOutliers(samples map[ruleSet][]hashSample, changes ruleChanges) []outlier {
-	var found []outlier
-	for set, all := range samples {
-		ruleChange, judge := changes.of(set)
-		if !judge {
-			continue
-		}
-		taking := all
-		if !ruleChange.IsZero() {
-			taking = nil
-			for _, s := range all {
-				if s.postflight.Sub(ruleChange) > syncstate.FeedSyncCursorOverlap {
-					taking = append(taking, s)
-				}
-			}
-		}
-		if len(taking) < 3 {
-			continue
-		}
-		counts := map[string]int{}
-		for _, s := range taking {
-			counts[s.hash]++
-		}
-		majority := ""
-		for hash, n := range counts {
-			if 2*n > len(taking) {
-				majority = hash
-			}
-		}
-		if majority == "" {
-			continue
-		}
-		for _, s := range taking {
-			if s.hash != majority && !s.listed {
-				found = append(found, outlier{hashSample: s, expected: majority})
-			}
-		}
-	}
-	sort.Slice(found, func(i, j int) bool { return found[i].id < found[j].id })
-	return found
-}
-
-func (r *run) outlierRow(o outlier) map[string]types.AttributeValue {
-	item := r.base(o.id, o.hostname, o.serial)
-	item["PK"] = str(snapshotPKPrefix + r.snapshot + "#Health#" + categoryRules)
-	item["SK"] = str(o.id)
-	if o.lastSeen != "" {
-		item["LastSeen"] = str(o.lastSeen)
-	}
-	item["LastCompleted"] = str(o.postflight.UTC().Format(time.RFC3339))
-	item["Reason"] = str(reasonOutlier)
-	item["RulesReceived"] = num(o.received)
-	item["RulesProcessed"] = num(o.processed)
-	item["Hash"] = str(o.hash)
-	item["ExpectedHash"] = str(o.expected)
 	return item
 }
