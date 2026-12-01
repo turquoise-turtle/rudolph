@@ -6,8 +6,8 @@ package deployments
 //
 // Upgrade hazard: a new bucket default does not re-encrypt objects already in the bucket. Once the old key is deleted
 // (Terraform schedules deletion, 30 days by default), a zip still encrypted with it cannot be read, so a later deploy
-// or rollback that points a Lambda at it fails. Every source zip Terraform manages therefore declares SSE-S3 itself,
-// which makes the same apply write it again without the old key.
+// or rollback that points a Lambda at it fails. Every source zip Terraform manages therefore declares SSE-S3 itself
+// and is replaced by the upgrade (see TestSourceObjects_ReplacedUnderANewKeyName).
 //
 // The doc checks look for key facts only, so the wording stays the writer's.
 
@@ -157,6 +157,61 @@ func TestSourceObjects_DeclareSSES3(t *testing.T) {
 	}
 	if found == 0 {
 		t.Fatal("no aws_s3_object in the Lambda source bucket found")
+	}
+}
+
+// The provider cannot re-encrypt an aws_s3_object in place: kms_key_id is computed, so an update reads the old key's
+// ARN from the state and sends it with AES256, which S3 refuses. The upgrade must therefore replace each zip, and it
+// does so through the object key, which forces a new resource: the names start with rudolph-lambda-, where zips
+// uploaded under the old KMS key were named rudolph-source-. A key that went back to the old prefix would let an
+// unchanged zip be updated in place again.
+func TestSourceObjects_ReplacedUnderANewKeyName(t *testing.T) {
+	files := santaAPIModule(t)
+	for name, part := range map[string]string{
+		"santa_api_source":            "api",
+		"santa_api_authorizer_source": "authorizer",
+		"ranker_source":               "ranker",
+		"fleet_source":                "fleet",
+	} {
+		obj := oneBlock(t, files, "resource", "aws_s3_object", name)
+		key := expandLocals(t, files, santaAPIDir, attrSource(t, files, obj, "key"))
+		want := `"rudolph-lambda-` + part + `-${filemd5(var.lambda_` + part + `_zip)}.zip"`
+		if !strings.Contains(key, want) {
+			t.Errorf("aws_s3_object.%s has key %s, want %s: a new name, so the upgrade replaces the zip uploaded under the old KMS key", name, key, want)
+		}
+		if strings.Contains(key, "rudolph-source-") {
+			t.Errorf("aws_s3_object.%s still uses the key prefix rudolph-source- of zips uploaded under the old KMS key: %s", name, key)
+		}
+		// Replacement must stay destroy-then-create on a key of its own, and must not be switched off.
+		if lc := nested(obj, "lifecycle"); len(lc) != 0 {
+			t.Errorf("aws_s3_object.%s has a lifecycle block; the upgrade relies on a plain replacement", name)
+		}
+	}
+
+	// Each function follows its object's key, so the replacement repoints it.
+	for _, fn := range []struct{ name, object string }{{"ranker", "ranker_source"}, {"fleet", "fleet_source"}} {
+		if got := attrSource(t, files, oneBlock(t, files, "resource", "aws_lambda_function", fn.name), "s3_key"); got != "aws_s3_object."+fn.object+".key" {
+			t.Errorf("aws_lambda_function.%s has s3_key = %s, want aws_s3_object.%s.key", fn.name, got, fn.object)
+		}
+	}
+	handlers := 0
+	for _, m := range blocks(files, "module") {
+		got := attrSource(t, files, m, "lambda_source_key")
+		if got == "" {
+			continue
+		}
+		want := "aws_s3_object.santa_api_source.key"
+		if m.Labels[0] == "rudolph_api_authorizer" {
+			want = "aws_s3_object.santa_api_authorizer_source.key"
+		} else {
+			handlers++
+		}
+		if got != want {
+			t.Errorf("module.%s has lambda_source_key = %s, want %s", m.Labels[0], got, want)
+		}
+	}
+	if handlers != 6 {
+		t.Errorf("%d API handler modules take aws_s3_object.santa_api_source.key, want 6; the upgrade step's counts are out of date", handlers)
 	}
 }
 
@@ -325,7 +380,8 @@ func TestDocs_UpgradeStepDropsTheSourceBucketKey(t *testing.T) {
 	checks := []struct{ what, re string }{
 		{"the plan destroys the key and its alias", `(?i)(destroy|remov|delet)[^\n]*(aws_kms_key|key)[^\n]*alias|alias[^\n]*(destroy|remov|delet)`},
 		{"the bucket's default encryption changes to SSE-S3", `(?i)(SSE-S3|AES256)`},
-		{"the source objects are updated in place (written again with SSE-S3)", `(?i)(aws_s3_object|source (zips?|objects?))[^\n]*in place|in place[^\n]*(aws_s3_object|source (zips?|objects?))`},
+		{"the source objects are replaced (created afresh with SSE-S3)", `(?i)(aws_s3_object|source (zips?|objects?))[^\n]*replace|replace[^\n]*(aws_s3_object|source (zips?|objects?))`},
+		{"every function's s3_key changes", "`s3_key`"},
 		{"the key is scheduled for deletion after a waiting period, not deleted at once", `(?i)schedul[^\n]*delet|waiting period`},
 		{"the deletion can be cancelled during the wait", `aws kms cancel-key-deletion`},
 		{"rolling back is make deploy of the previous release", `(?i)roll(ing)? ?back[^\n]*make deploy[^\n]*previous release|previous release[^\n]*make deploy`},

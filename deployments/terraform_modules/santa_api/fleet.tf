@@ -14,15 +14,14 @@ locals {
 
 resource "aws_s3_object" "fleet_source" {
   bucket = local.lambda_source_bucket
-  key    = "rudolph-source-fleet-${filemd5(var.lambda_fleet_zip)}.zip"
+  key    = "rudolph-lambda-fleet-${filemd5(var.lambda_fleet_zip)}.zip"
   source = var.lambda_fleet_zip
   # Not etag: S3's ETag is not the MD5 of a zip the provider uploads in parts (over 5 MB), so it would never match and
   # every plan would upload the zip again.
   source_hash = filemd5(var.lambda_fleet_zip)
 
-  # Set on the object, not left to the bucket default: a zip uploaded while the bucket used its own KMS key stays
-  # under that key, and cannot be read once the key is deleted. Declaring SSE-S3 here makes the upgrade's apply write
-  # it again without the key.
+  # Set on the object, not left to the bucket default: an operator's own bucket (lambda_source_s3_bucket_name) may
+  # default to a KMS key that can later be deleted, and the zip is public code that needs no key.
   server_side_encryption = "AES256"
 }
 
