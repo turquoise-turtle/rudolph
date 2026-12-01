@@ -55,25 +55,14 @@ resource "aws_s3_bucket_logging" "santa_api_source" {
   depends_on = [aws_s3_bucket_policy.s3_logging]
 }
 
+# SSE-S3, not a customer managed KMS key: the bucket holds only the Lambda zips, built from public source code, so a
+# key of its own would protect nothing secret for US$1 a month.
 resource "aws_s3_bucket_server_side_encryption_configuration" "santa_api_source" {
   bucket = aws_s3_bucket.santa_api_source.id
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.santa_api_source.key_id
+      sse_algorithm = "AES256"
     }
   }
-}
-
-// KMS Key for S3 server-side encryption
-resource "aws_kms_key" "santa_api_source" {
-  enable_key_rotation = true
-  description         = "Rudolph Source S3 Server-Side Encryption"
-}
-
-// KMS Alias for S3 server-side encryption
-resource "aws_kms_alias" "santa_api_source" {
-  name          = "alias/${local.source_bucket_name}-s3-sse"
-  target_key_id = aws_kms_key.santa_api_source.key_id
 }

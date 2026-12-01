@@ -143,7 +143,7 @@ FLEET_ALARM_METRICS = 2  # Invocations and Errors; only with alarm_sns_topic_arn
 
 ALARM_METRICS = 33 + FLEET_ALARM_METRICS
 CUSTOM_METRICS = 3
-KMS_KEYS = 2
+KMS_KEYS = 1
 
 
 def parse_list(text: str) -> list:

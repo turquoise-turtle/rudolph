@@ -26,16 +26,28 @@ resource "aws_s3_object" "santa_api_source" {
   bucket = local.lambda_source_bucket
   key    = local.lambda_source_key
   source = var.lambda_api_zip
-  # Not etag: S3's ETag is not the MD5 of a multipart or SSE-KMS upload, so it never matched and every plan re-uploaded.
+  # Not etag: S3's ETag is not the MD5 of a zip the provider uploads in parts (over 5 MB), so it would never match and
+  # every plan would upload the zip again.
   source_hash = filemd5(var.lambda_api_zip)
+
+  # Set on the object, not left to the bucket default: a zip uploaded while the bucket used its own KMS key stays
+  # under that key, and cannot be read once the key is deleted. Declaring SSE-S3 here makes the upgrade's apply write
+  # it again without the key.
+  server_side_encryption = "AES256"
 }
 
 resource "aws_s3_object" "santa_api_authorizer_source" {
   bucket = local.lambda_source_bucket
   key    = local.lambda_authorizer_source_key
   source = var.lambda_authorizer_zip
-  # Not etag: S3's ETag is not the MD5 of a multipart or SSE-KMS upload, so it never matched and every plan re-uploaded.
+  # Not etag: S3's ETag is not the MD5 of a zip the provider uploads in parts (over 5 MB), so it would never match and
+  # every plan would upload the zip again.
   source_hash = filemd5(var.lambda_authorizer_zip)
+
+  # Set on the object, not left to the bucket default: a zip uploaded while the bucket used its own KMS key stays
+  # under that key, and cannot be read once the key is deleted. Declaring SSE-S3 here makes the upgrade's apply write
+  # it again without the key.
+  server_side_encryption = "AES256"
 }
 
 # The source zips were aws_s3_bucket_object resources (deprecated). The AWS provider cannot move state from that type

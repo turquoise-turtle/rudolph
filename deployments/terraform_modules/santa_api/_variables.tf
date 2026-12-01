@@ -57,7 +57,7 @@ variable "route53_zone_name" {
 
 variable "lambda_source_s3_bucket_name" {
   type        = string
-  description = "Name of S3 bucket to use for storing Lambda source code. If no name is supplied, a bucket will be created,"
+  description = "Name of S3 bucket to use for storing Lambda source code. If no name is supplied, a bucket will be created. The source zips are uploaded with SSE-S3 (AES256), so a bucket of your own whose policy requires SSE-KMS refuses them."
   default     = ""
 }
 
