@@ -9,7 +9,7 @@ domain name registration (typically like $0.50 a month and $20 a year or somethi
 
 That floor leaves out fixed monthly items, which do not grow with the fleet:
 
-* KMS customer managed keys, US$1 a month each: two, the DynamoDB tables' key and the Lambda source bucket's key. When Terraform creates the Firehose event sink (`eventupload_handler` `FIREHOSE` with `eventupload_autocreate_policies`), its bucket's key adds one more. The access-log buckets use SSE-S3 and need no key.
+* KMS customer managed keys, US$1 a month each: one, the DynamoDB tables' key. When Terraform creates the Firehose event sink (`eventupload_handler` `FIREHOSE` with `eventupload_autocreate_policies`), its bucket's key adds a second. The Lambda source bucket and the access-log buckets use SSE-S3 and need no key.
 * The Route 53 hosted zone, US$0.50 a month, when Terraform creates it (`use_existing_route53_zone` false).
 * Point-in-time recovery on the DynamoDB tables, charged per GB stored: tiny for a small fleet.
 
@@ -50,7 +50,7 @@ Assumptions:
 * **Logs**: about 600 bytes of CloudWatch Logs per Lambda invocation (Rudolph's request line and a handler line or two, Lambda's START/END/REPORT lines, and CloudWatch's 26 bytes per log event), kept 30 days (`log_retention_in_days`). API Gateway execution logging is off.
 * **Data transfer out** to the Macs: about 5 KB a sync (TLS handshake with the certificate chain, and the three responses), counted in the API Gateway column.
 * **Events**: Santa's default upload setting in **monitor mode**, about 50 events a Mac a day (rudolph-web's `docs/data-layer-design.md`; replace it with your fleet's real figure from the eventupload logs). They do not depend on the sync interval: about 6 write units each (event item, its three index entries, its share of the day counter and machine marker) and, kept 90 days, about 2.7 KB of table storage each (the item and three indexes that project every attribute) plus point-in-time recovery of the item. Santa uploads blocked executions straight away but monitor mode's `ALLOW_UNKNOWN` executions at the next sync, so with events spread over 8 hours of use a day, the number of eventupload requests does depend on the interval (about 47, 31, 15 and 8 a Mac a day at 1, 10, 30 and 60 minutes). The column includes the unknown markers the fleet job reads (see [Fleet health and Lockdown readiness](#fleet-health-and-lockdown-readiness)), about 5% of it. In **lockdown mode** (about 5 events a Mac a day) the Events column is about a tenth of the figure shown.
-* **Fixed** (see [Fixed monthly costs](#fixed-monthly-costs)): US$10.40, US$11.20 and US$12.50 for 500, 2,000 and 5,000 Macs, with the ranker running hourly and the fleet job daily.
+* **Fixed** (see [Fixed monthly costs](#fixed-monthly-costs)): US$9.40, US$10.20 and US$11.50 for 500, 2,000 and 5,000 Macs, with the ranker running hourly and the fleet job daily.
 
 Unit prices used (us-east-1, on-demand, list):
 
@@ -71,52 +71,52 @@ Unit prices used (us-east-1, on-demand, list):
 
 | Rules | Interval | Requests/month | Lambda | API Gateway | DynamoDB | Logs | Events | Fixed | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 10 | **367** |
-| 1,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 10 | **367** |
-| 10,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 10 | **367** |
-| 100 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 10 | **52** |
-| 1,000 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 10 | **52** |
-| 10,000 | 10 min | 7.0 M | 3.6 | 26 | 5.7 | 2.1 | 4.9 | 10 | **52** |
-| 100 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 10 | **28** |
-| 1,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 10 | **28** |
-| 10,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 10 | **28** |
-| 100 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 10 | **22** |
-| 1,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 10 | **22** |
-| 10,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 10 | **22** |
+| 100 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
+| 1,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
+| 10,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
+| 100 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.4 | **51** |
+| 1,000 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.4 | **51** |
+| 10,000 | 10 min | 7.0 M | 3.6 | 26 | 5.7 | 2.1 | 4.9 | 9.4 | **51** |
+| 100 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
+| 1,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
+| 10,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
+| 100 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
+| 1,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
+| 10,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
 
 2,000 Macs, monitor mode, US$ a month:
 
 | Rules | Interval | Requests/month | Lambda | API Gateway | DynamoDB | Logs | Events | Fixed | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 11 | **1,438** |
-| 1,000 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 11 | **1,438** |
-| 10,000 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 11 | **1,438** |
-| 100 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 11 | **179** |
-| 1,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 11 | **179** |
-| 10,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 11 | **179** |
-| 100 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 11 | **81** |
-| 1,000 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 11 | **81** |
-| 10,000 | 30 min | 9.7 M | 5.0 | 35 | 7.7 | 2.9 | 20 | 11 | **82** |
-| 100 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 11 | **56** |
-| 1,000 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 11 | **56** |
-| 10,000 | 60 min | 4.9 M | 2.5 | 18 | 4.0 | 1.5 | 20 | 11 | **56** |
+| 100 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 10 | **1,437** |
+| 1,000 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 10 | **1,437** |
+| 10,000 | 1 min | 266 M | 132 | 969 | 225 | 80 | 20 | 10 | **1,437** |
+| 100 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
+| 1,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
+| 10,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
+| 100 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **80** |
+| 1,000 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **80** |
+| 10,000 | 30 min | 9.7 M | 5.0 | 35 | 7.7 | 2.9 | 20 | 10 | **81** |
+| 100 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 10 | **55** |
+| 1,000 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 10 | **55** |
+| 10,000 | 60 min | 4.9 M | 2.5 | 18 | 4.0 | 1.5 | 20 | 10 | **55** |
 
 5,000 Macs, monitor mode, US$ a month:
 
 | Rules | Interval | Requests/month | Lambda | API Gateway | DynamoDB | Logs | Events | Fixed | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 12 | **3,346** |
-| 1,000 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 12 | **3,346** |
-| 10,000 | 1 min | 664 M | 331 | 2,192 | 562 | 201 | 49 | 12 | **3,347** |
-| 100 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 12 | **431** |
-| 1,000 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 12 | **431** |
-| 10,000 | 10 min | 70.4 M | 36 | 256 | 57 | 21 | 49 | 12 | **432** |
-| 100 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **188** |
-| 1,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **188** |
-| 10,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **188** |
-| 100 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 12 | **125** |
-| 1,000 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 12 | **125** |
-| 10,000 | 60 min | 12.2 M | 6.3 | 44 | 9.9 | 3.7 | 49 | 12 | **125** |
+| 100 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 11 | **3,345** |
+| 1,000 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 11 | **3,345** |
+| 10,000 | 1 min | 664 M | 331 | 2,192 | 562 | 201 | 49 | 11 | **3,346** |
+| 100 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 11 | **430** |
+| 1,000 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 11 | **430** |
+| 10,000 | 10 min | 70.4 M | 36 | 256 | 57 | 21 | 49 | 11 | **431** |
+| 100 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
+| 1,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
+| 10,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
+| 100 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 11 | **124** |
+| 1,000 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 11 | **124** |
+| 10,000 | 60 min | 12.2 M | 6.3 | 44 | 9.9 | 3.7 | 49 | 11 | **124** |
 
 Per sync this is about US$16 per million syncs: API Gateway about US$11 (US$10.50 for the 3 requests, about US$0.45 for data transfer out), DynamoDB about US$2.60, Lambda about US$1.50 and CloudWatch Logs about US$0.90. Above 333 million requests a month (about 2,500 Macs syncing every minute), API Gateway's lower tiers bring the per-sync cost down a little.
 
@@ -126,14 +126,14 @@ Takeaways:
 
 * API Gateway's per-request price is about two thirds of every sync-driven figure, followed by DynamoDB; at intervals of 30 minutes and more, the events table and the fixed items become a large share of a small bill.
 * The sync interval matters far more than the rule count: 1-minute syncs cost about 8 times as much as Santa's 10-minute default and 20 to 30 times as much as 60-minute syncs, while the rule count barely changes the total, because only the periodic clean syncs read the global rules: even 10,000 rules add less than a dollar a month at 5,000 Macs.
-* For most fleets, keep Santa's default of 10 minutes (about US$52, US$180 and US$430 a month for 500, 2,000 and 5,000 Macs if every Mac is always online, much less in practice), or 30 minutes (about US$28, US$81 and US$188) if a rule change or temporary mode may take up to half an hour to arrive; `santactl sync` applies a change at once on a Mac that needs it. Avoid 1 minute: it is Santa's minimum and costs about US$365, US$1,440 and US$3,345 a month for little gain.
+* For most fleets, keep Santa's default of 10 minutes (about US$51, US$180 and US$430 a month for 500, 2,000 and 5,000 Macs if every Mac is always online, much less in practice), or 30 minutes (about US$27, US$80 and US$187) if a rule change or temporary mode may take up to half an hour to arrive; `santactl sync` applies a change at once on a Mac that needs it. Avoid 1 minute: it is Santa's minimum and costs about US$365, US$1,440 and US$3,345 a month for little gain.
 
 ## Fixed monthly costs
 These do not depend on the sync interval, and apart from the ranker and the fleet job not on the number of Macs (us-east-1 list prices; `scripts/cost_grid.py` prints the ranker and fleet job figures for other fleet sizes, `--ranker-runs` and `--fleet-runs`):
 
 | Item | US$ a month |
 |---|---|
-| 2 KMS customer managed keys (DynamoDB tables, Lambda source bucket); a Firehose sink created by Terraform adds a third | 2.00 |
+| 1 KMS customer managed key (DynamoDB tables); a Firehose sink created by Terraform adds a second | 1.00 |
 | CloudWatch alarms: 35 alarm metrics and 3 custom metrics (see [Throttling and Alarms](#throttling-and-alarms)); 4.00 without an event sink, and 0.20 less without `alarm_sns_topic_arn`, as the fleet job's alarm then does not exist | 4.40 |
 | Ranker, hourly (`rate(1 hour)`, 720 runs): 500 / 2,000 / 5,000 Macs in monitor mode | about 3.90 / 4.60 / 5.70 |
 | Fleet job, daily (`rate(1 day)`, about 30 runs), without its alarm: 500 / 2,000 / 5,000 Macs in monitor mode (a little less once Macs are in Lockdown; see [Fleet health and Lockdown readiness](#fleet-health-and-lockdown-readiness)) | about 0.03 / 0.12 / 0.31 |

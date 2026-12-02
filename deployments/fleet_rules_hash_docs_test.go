@@ -110,8 +110,12 @@ func TestDocs_UpgradeStepForTheRemovedOutlierReason(t *testing.T) {
 	if !strings.Contains(step, "santactl status") {
 		t.Errorf("upgrade step %s does not say what to compare instead (`santactl status` rule counts)", outlierRemovedStep)
 	}
-	if next := regexp.MustCompile(`\n### (\d+)\. `).FindAllStringSubmatch(doc, -1); len(next) > 0 && next[len(next)-1][1] != outlierRemovedStep {
-		t.Errorf("the last upgrade step in docs/deploy.md is %s, want %s (the removed Outlier reason)", next[len(next)-1][1], outlierRemovedStep)
+	// Later releases add steps of their own, so 36 need only follow 35 directly.
+	steps := regexp.MustCompile(`\n### (\d+)\. `).FindAllStringSubmatch(doc, -1)
+	for i, s := range steps {
+		if s[1] == "35" && (i+1 >= len(steps) || steps[i+1][1] != outlierRemovedStep) {
+			t.Errorf("the upgrade step after 35 in docs/deploy.md is not %s (the removed Outlier reason)", outlierRemovedStep)
+		}
 	}
 }
 
