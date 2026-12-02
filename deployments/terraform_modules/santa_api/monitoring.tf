@@ -148,12 +148,14 @@ resource "aws_cloudwatch_metric_alarm" "api_4xx" {
 }
 
 #
-# 413 responses: a request body above 6 MiB after decompression. The host never gets that payload through, so it
-# keeps failing (and for eventupload, never uploads those events) until someone looks.
+# 413 responses, for two reasons. The host never gets that payload through, so it keeps failing (and for eventupload,
+# never uploads those events) until someone looks.
 #
-# Through API Gateway this cannot fire: API Gateway decompresses the body itself and refuses one too large for Lambda
-# before any handler runs, so no status=413 line is logged (those requests show in api_4xx or api_5xx instead). It is
-# kept for a front end that passes compressed bodies through to the handlers.
+# - A request body above 6 MiB after decompression. Through API Gateway this case cannot fire: API Gateway
+#   decompresses the body itself and refuses one too large for Lambda before any handler runs, so those requests show
+#   in api_4xx or api_5xx instead. It only fires behind a front end that passes compressed bodies through.
+# - An event upload with more elements or JSON values than any Santa sends (internal/handlers/eventupload). This one
+#   fires through API Gateway too; it points to a broken or forged client rather than a real Mac.
 #
 resource "aws_cloudwatch_log_metric_filter" "request_too_large" {
   for_each = local.handler_log_groups
@@ -172,7 +174,7 @@ resource "aws_cloudwatch_log_metric_filter" "request_too_large" {
 
 resource "aws_cloudwatch_metric_alarm" "request_too_large" {
   alarm_name          = "${var.prefix}_rudolph_request_too_large"
-  alarm_description   = "A handler refused a request body that decompresses to more than 6 MiB (HTTP 413); the Santa host will keep failing to sync or upload events until the cause is fixed. Only fires behind a front end that passes compressed bodies through to the handler: through API Gateway, oversized bodies are refused before the handler runs and show in api_4xx or api_5xx."
+  alarm_description   = "A handler answered HTTP 413: a request body that decompresses to more than 6 MiB, or an event upload with too many elements; the Santa host will keep failing to sync or upload events until the cause is fixed. An event upload with more elements or JSON values than any Santa sends is refused with 413 too, and that fires through API Gateway (a broken or forged client). The size case only fires behind a front end that passes compressed bodies through to the handler: through API Gateway, oversized bodies are refused before the handler runs and show in api_4xx or api_5xx."
   namespace           = local.alarm_metric_namespace
   metric_name         = "RequestTooLarge"
   statistic           = "Sum"
