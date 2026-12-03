@@ -68,7 +68,8 @@ var Windows = [...]int{1, 7, 30, 90}
 var Kinds = [...]string{"Blocked", "Allowed", "Unknown", "UnknownBlocked", "UnknownAllowed"}
 
 // unknownKind reports whether the list is one an admin reads to decide what rule to add next: its first MachineRows
-// rows are ordered by Macs and marked with any global rule.
+// rows are ordered by Macs before count and marked with any global rule. The other lists are ordered by count, and
+// Macs only break ties in their first MachineRows rows.
 func unknownKind(kind string) bool {
 	return kind == "Unknown" || kind == "UnknownBlocked" || kind == "UnknownAllowed"
 }
@@ -159,7 +160,7 @@ type entry struct {
 	sha                         string
 	count                       int64
 	fileName, signingID, teamID string
-	machines                    int64  // in the list's window; set on the first MachineRows rows of unknown lists
+	machines                    int64  // in the list's window; set on the first MachineRows rows
 	globalRule                  string // sort key of a global rule covering the binary; unknown lists only
 }
 
@@ -271,12 +272,27 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	for i := range lists {
 		l := &lists[i]
-		if !unknownKind(l.kind) {
-			continue
-		}
 		first := l.rows[:min(MachineRows, len(l.rows))]
 		for j := range first {
 			first[j].machines = machines[first[j].sha][l.wi]
+		}
+		if !unknownKind(l.kind) {
+			// Among binaries with the same count, one run on more Macs says more about the fleet than one Mac
+			// running it in a loop. Macs are counted for these rows only, so ties at row MachineRows and at row
+			// MaxRows are still split by SHA-256, and no row moves into or out of the first MachineRows.
+			sort.SliceStable(first, func(i, j int) bool {
+				a, b := first[i], first[j]
+				if a.count != b.count {
+					return a.count > b.count
+				}
+				if a.machines != b.machines {
+					return a.machines > b.machines
+				}
+				return a.sha < b.sha
+			})
+			continue
+		}
+		for j := range first {
 			first[j].globalRule = globalRules[first[j].sha]
 		}
 		// An admin works down this list adding rules: binaries a global rule already covers are done, and a binary
@@ -358,7 +374,7 @@ func Run(ctx context.Context, opts Options) error {
 }
 
 // top returns the MaxRows binaries with the highest count of kind ki in window wi, ties ordered by SHA-256; zero
-// counts are left out. It keeps only the best MaxRows as it goes, in a heap whose root is the last of them, rather
+// counts are left out. Run then reorders the first MachineRows rows of each list by Macs. It keeps only the best MaxRows as it goes, in a heap whose root is the last of them, rather
 // than a row for every binary: twenty lists of every binary would take as much memory as the fold itself.
 func top(binaries *totals, ki, wi int) []entry {
 	var rows worstFirst
@@ -389,7 +405,8 @@ func top(binaries *totals, ki, wi int) []entry {
 	return rows
 }
 
-// before is the order of a list: highest count first, ties by SHA-256.
+// before is the order that selects a list's rows, and of its rows past MachineRows: highest count first, ties by
+// SHA-256.
 func before(a, b entry) bool {
 	if a.count != b.count {
 		return a.count > b.count
