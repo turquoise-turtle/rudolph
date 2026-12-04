@@ -811,3 +811,14 @@ This applies to every existing deployment; one with a source bucket of its own (
 - **Your own source bucket.** With `lambda_source_s3_bucket_name` set, Terraform never created this key, so the plan destroys no key and changes no bucket setting, but it still replaces the four zips and updates the nine functions (`4 to add, 9 to change, 4 to destroy`), and uploads the zips with SSE-S3. A bucket policy that requires SSE-KMS (a `Deny` on `s3:PutObject` without `aws:kms`) refuses those uploads and the apply fails after the old zips are deleted; the functions keep running on Lambda's own copy of their code. Allow `AES256` for the `rudolph-lambda-*` keys in that policy, before deploying or after such a failure, and run `make deploy` again.
 - **Cost.** US$1 a month less; [costs.md](costs.md) and its estimates count one key.
 - **Rolling back.** Roll back with `make deploy` of the previous release. It creates a new key and alias, sets the bucket default back to SSE-KMS, and replaces the four zips again under their old names; it does not bring the old key back, which stays scheduled for deletion.
+
+### 38. Top blocked and allowed lists break ties by Macs
+This applies to every existing deployment, and needs no action beyond the deploy. In the `Blocked` and `Allowed` top lists, binaries with the same `Count` were ordered by `FileSHA256` alone. The ranker now orders the first 100 rows of those lists (the ones with `Machines`) by `Count`, then `Machines` (highest first), then `FileSHA256`, so among equally counted binaries the one run on more Macs comes first. See [Top binaries](events-table.md#top-binaries).
+
+**Deploy with `make deploy`**, which updates the ranker's code:
+
+- **No Terraform or IAM change.** The ranker already counts the Macs of those rows and writes `Machines` on them, so it reads and writes what it did before; apart from the ranker's zip and function, `terraform plan` shows nothing to change.
+- **What you will see.** The new order applies from the next ranker run after the deploy, when each pointer moves to the new snapshot. Only rows with an equal `Count` inside the first 100 change places. Which 500 binaries make a list is unchanged, no row moves into or out of the first 100 (a tie in `Count` across row 100 or row 500 is still split by `FileSHA256`, as Macs are counted for the first 100 rows only), and rows past 100 keep `Count`, then `FileSHA256`. The unknown lists keep their order.
+- **Old snapshots** keep the old order and expire within 8 days of being written; nothing needs cleaning up.
+- **Cost.** None: the same reads and writes a run.
+- **Rolling back.** `make deploy` of the previous release; the old order returns at the next ranker run.
