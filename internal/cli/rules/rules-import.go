@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,12 +14,12 @@ import (
 
 	"github.com/airbnb/rudolph/internal/cli/clockcheck"
 	"github.com/airbnb/rudolph/internal/cli/flags"
-	"github.com/airbnb/rudolph/internal/csv"
 	"github.com/airbnb/rudolph/pkg/clock"
 	"github.com/airbnb/rudolph/pkg/dynamodb"
 	"github.com/airbnb/rudolph/pkg/model/eventcollection"
 	"github.com/airbnb/rudolph/pkg/model/globalrules"
 	rudolphrules "github.com/airbnb/rudolph/pkg/model/rules"
+	"github.com/airbnb/rudolph/pkg/rulesfile"
 	"github.com/airbnb/rudolph/pkg/types"
 )
 
@@ -229,73 +228,31 @@ func printImportPlan(client dynamodb.BatchGetItemAPI, rules []fileRule) error {
 }
 
 func readJsonRules(filename string) ([]fileRule, error) {
-	contents, err := os.ReadFile(filename)
+	f, err := os.Open(filename)
 	if err != nil {
 		return nil, err
 	}
-	var rules []fileRule
-	if err := json.Unmarshal(contents, &rules); err != nil {
-		return nil, err
-	}
-	return rules, nil
+	defer f.Close()
+	return rulesfile.ReadJSON(f)
 }
 
 // readCsvRules reads the rules of a CSV file; a record that is not a rule is returned as an error, the others are
 // still imported
 func readCsvRules(filename string) (rules []fileRule, parseErrors []error, err error) {
-	data, err := csv.ParseCsvFile(filename)
+	f, err := os.Open(filename)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("failed to open file: %w", err)
 	}
-	var record int
-	for line := range data {
-		record++
-		rule, err := parseCsvRule(line)
-		if err != nil {
-			parseErrors = append(parseErrors, termsafe.Error(fmt.Errorf("record %d: %w", record, err)))
-			continue
-		}
-		rules = append(rules, rule)
+	defer f.Close()
+	rules, recordErrors, err := rulesfile.ReadCSV(f)
+	if err != nil {
+		// The error quotes the file, and is printed to the terminal
+		return nil, nil, termsafe.Error(err)
+	}
+	for _, recordErr := range recordErrors {
+		parseErrors = append(parseErrors, termsafe.Error(recordErr))
 	}
 	return rules, parseErrors, nil
-}
-
-// parseCsvRule converts a csv line into a rule
-func parseCsvRule(line map[string]string) (rule fileRule, err error) {
-	identifier, ok := line["identifier"]
-	if !ok {
-		return rule, errors.New("no identifier")
-	}
-	ruleTypeStr, ok := line["type"]
-	if !ok {
-		return rule, errors.New("no type")
-	}
-	policyStr, ok := line["policy"]
-	if !ok {
-		return rule, errors.New("no policy")
-	}
-
-	var ruleType types.RuleType
-	if err = ruleType.UnmarshalText([]byte(ruleTypeStr)); err != nil {
-		return rule, fmt.Errorf("invalid rule type: %w", err)
-	}
-	var policy types.Policy
-	if err = policy.UnmarshalText([]byte(policyStr)); err != nil {
-		return rule, fmt.Errorf("invalid policy: %w", err)
-	}
-
-	// Optional columns default to empty
-	return fileRule{
-		Identifier:             identifier,
-		RuleType:               ruleType,
-		Policy:                 policy,
-		Description:            line["description"],
-		CustomMessage:          line["custom_msg"],
-		CustomURL:              line["custom_url"],
-		EventDetailButtonLabel: line["event_detail_button_label"],
-		NotificationAppName:    line["notification_app_name"],
-		CELExpr:                line["cel_expr"],
-	}, nil
 }
 
 // importResult tracks the outcome of an import across workers
@@ -352,7 +309,7 @@ func storedRule(client dynamodb.BatchGetItemAPI, rule fileRule) (*globalrules.Gl
 		return current, false, nil
 	}
 	want := rudolphrules.SantaRule{RuleType: rule.RuleType, Policy: rule.Policy, Identifier: rule.Identifier}
-	want.ApplyOptions(rule.options()...)
+	want.ApplyOptions(ruleOptions(rule)...)
 	return current, current.SantaRule == want && current.Description == rule.Description, nil
 }
 
@@ -444,7 +401,7 @@ func ddbWriter(
 				rule.RuleType,
 				rule.Policy,
 				rule.Description,
-				rule.options()...,
+				ruleOptions(rule)...,
 			)
 			if err == nil {
 				atomic.AddUint64(&result.written, 1)

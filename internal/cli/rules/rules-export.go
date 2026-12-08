@@ -1,21 +1,19 @@
 package rules
 
 import (
-	"encoding/json"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/airbnb/rudolph/internal/csv"
 	"github.com/airbnb/rudolph/pkg/dynamodb"
 	"github.com/airbnb/rudolph/pkg/model/globalrules"
 	rudolphrules "github.com/airbnb/rudolph/pkg/model/rules"
-	"github.com/airbnb/rudolph/pkg/types"
+	"github.com/airbnb/rudolph/pkg/rulesfile"
 )
 
 func addRuleExportCommand() {
@@ -76,36 +74,11 @@ func addFileFlags(cmd *cobra.Command, filename *string, usage string) {
 	_ = cmd.Flags().MarkDeprecated("filename", "use -f or --filepath")
 }
 
-func runExport(
-	client dynamodb.QueryAPI,
-	filename string,
-	format string,
-) (err error) {
-	switch format {
-	case "json":
-		return runJsonExport(client, filename)
-	case "csv":
-		return runCsvExport(client, filename)
-	}
-	return fmt.Errorf("unknown file format %q; must be csv or json", format)
-}
+// fileRule is a rule of an export or import file
+type fileRule = rulesfile.Rule
 
-type fileRule struct {
-	RuleType               types.RuleType `json:"type"`
-	Policy                 types.Policy   `json:"policy"`
-	Identifier             string         `json:"identifier"`
-	CustomMessage          string         `json:"custom_msg,omitempty"`
-	CustomURL              string         `json:"custom_url,omitempty"`
-	EventDetailButtonLabel string         `json:"event_detail_button_label,omitempty"`
-	NotificationAppName    string         `json:"notification_app_name,omitempty"`
-	CELExpr                string         `json:"cel_expr,omitempty"`
-	Description            string         `json:"description"`
-	// CollectAllowedEvents is exported for information; import does not set it
-	CollectAllowedEvents bool `json:"collect_allowed_events,omitempty"`
-}
-
-// options returns the optional rule fields of a file rule
-func (r fileRule) options() []rudolphrules.RuleOption {
+// ruleOptions returns the optional rule fields of a file rule
+func ruleOptions(r fileRule) []rudolphrules.RuleOption {
 	return []rudolphrules.RuleOption{
 		rudolphrules.WithCustomMessage(r.CustomMessage),
 		rudolphrules.WithCustomURL(r.CustomURL),
@@ -115,11 +88,24 @@ func (r fileRule) options() []rudolphrules.RuleOption {
 	}
 }
 
-func runJsonExport(client dynamodb.QueryAPI, filename string) (err error) {
-	var jsonRules []fileRule
+func runExport(
+	client dynamodb.QueryAPI,
+	filename string,
+	format string,
+) (err error) {
+	write := rulesfile.WriteCSV
+	switch format {
+	case "json":
+		write = rulesfile.WriteJSON
+	case "csv":
+	default:
+		return fmt.Errorf("unknown file format %q; must be csv or json", format)
+	}
+
+	var rules []fileRule
 	fmt.Println("Querying rules from DynamoDB...")
-	total, err := getRules(client, func(rule globalrules.GlobalRuleRow) (err error) {
-		jsonRules = append(jsonRules, fileRule{
+	total, err := getRules(client, func(rule globalrules.GlobalRuleRow) error {
+		rules = append(rules, fileRule{
 			Identifier:             rule.Identifier,
 			RuleType:               rule.RuleType,
 			Policy:                 rule.Policy,
@@ -131,92 +117,23 @@ func runJsonExport(client dynamodb.QueryAPI, filename string) (err error) {
 			Description:            rule.Description,
 			CollectAllowedEvents:   rule.CollectAllowedEvents,
 		})
-		return
+		return nil
 	})
-	if err != nil {
-		return
-	}
-
-	jsondata, err := json.MarshalIndent(jsonRules, "", "  ")
-	if err != nil {
-		return
-	}
-	err = os.WriteFile(filename, jsondata, 0644)
-	if err != nil {
-		return
-	}
-
-	fmt.Printf("rules discovered: %d, rules written: %d\n", total, len(jsonRules))
-
-	return
-}
-
-func runCsvExport(
-	client dynamodb.QueryAPI,
-	filename string,
-) (err error) {
-	csvRules := make(chan []string)
-
-	// Same column names as read by the import command
-	header := []string{
-		"identifier",
-		"type",
-		"policy",
-		"custom_msg",
-		"custom_url",
-		"event_detail_button_label",
-		"notification_app_name",
-		"cel_expr",
-		"description",
-		"collect_allowed_events",
-	}
-
-	wg, err := csv.WriteCsvFile(filename, header, csvRules)
 	if err != nil {
 		return err
 	}
-	// Also on a failed query, so that the writer finishes
-	closeAndWait := func() {
-		close(csvRules)
-		wg.Wait()
+
+	// Rendered before the file is touched, so a rule that cannot be written leaves an existing file as it was
+	var contents bytes.Buffer
+	if err := write(&contents, rules); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filename, contents.Bytes(), 0644); err != nil {
+		return fmt.Errorf("failed to write file: %s: %w", filename, err)
 	}
 
-	fmt.Println("Querying rules from DynamoDB...")
-	var totalWritten int64
-	total, err := getRules(client, func(rule globalrules.GlobalRuleRow) (err error) {
-		ruleType, err := rule.RuleType.MarshalText()
-		if err != nil {
-			return
-		}
-		policy, err := rule.Policy.MarshalText()
-		if err != nil {
-			return
-		}
-		record := []string{
-			rule.Identifier,
-			string(ruleType),
-			string(policy),
-			rule.CustomMessage,
-			rule.CustomURL,
-			rule.EventDetailButtonLabel,
-			rule.NotificationAppName,
-			rule.CELExpr,
-			rule.Description,
-			strconv.FormatBool(rule.CollectAllowedEvents),
-		}
-
-		totalWritten += 1
-		csvRules <- record
-		return
-	})
-	closeAndWait()
-	if err != nil {
-		return
-	}
-
-	fmt.Printf("rules discovered: %d, rules written: %d\n", total, totalWritten)
-
-	return
+	fmt.Printf("rules discovered: %d, rules written: %d\n", total, len(rules))
+	return nil
 }
 
 func getRules(client dynamodb.QueryAPI, callback func(globalrules.GlobalRuleRow) error) (total int64, err error) {

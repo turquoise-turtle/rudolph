@@ -123,6 +123,8 @@ Rudolph comes with a handy CLI tool. One of the useful commands is to import/exp
 Files have the columns (or json keys) `identifier`, `type`, `policy`, `description` and, optionally, `custom_msg`,
 `custom_url`, `event_detail_button_label`, `notification_app_name` and `cel_expr`; `type` and `policy` use the names above. Export also writes `collect_allowed_events`, for information: import does not read it. Export writes the global rules only; machine and group rules are not exported. The format is `--fileformat csv|json`, or else taken from the file's extension (export writes CSV unless the file is named `.json`). Import asks for confirmation before writing (none with `--yes`). See the [CLI reference](cli.md#rules-export-and-rules-import).
 
+The format lives in the Go package `pkg/rulesfile` (`github.com/airbnb/rudolph/pkg/rulesfile`): `WriteCSV` and `WriteJSON` write the files `rules export` writes, byte for byte, and `ReadCSV` and `ReadJSON` read them as `rules import` does. Another program that offers or reads these files should use the package rather than copy the format; rudolph-web's download does. `testdata/rulesfile` holds a golden export in each format.
+
 You will first need to build the command line utility:
 
 ```

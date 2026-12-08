@@ -1,0 +1,56 @@
+[
+  {
+    "type": "BINARY",
+    "policy": "BLOCKLIST",
+    "identifier": "0000000000000000000000000000000000000000000000000000000000000001",
+    "custom_msg": "Not allowed: ask \"IT\", please",
+    "custom_url": "https://help.example.com/block?sha=%file_sha%\u0026a=1,2",
+    "event_detail_button_label": "Details",
+    "description": "Blocked tool, see ticket 42"
+  },
+  {
+    "type": "BINARY",
+    "policy": "ALLOWLIST",
+    "identifier": "0000000000000000000000000000000000000000000000000000000000000002",
+    "description": "Build tool \u003cinternal\u003e \u0026 co",
+    "collect_allowed_events": true
+  },
+  {
+    "type": "BINARY",
+    "policy": "ALLOWLIST_COMPILER",
+    "identifier": "0000000000000000000000000000000000000000000000000000000000000003",
+    "description": " leading space"
+  },
+  {
+    "type": "CDHASH",
+    "policy": "SILENT_TTY_BLOCKLIST",
+    "identifier": "ffeeddccbbaa99887766554433221100ffeeddcc",
+    "description": ""
+  },
+  {
+    "type": "CERTIFICATE",
+    "policy": "SILENT_BLOCKLIST",
+    "identifier": "000000000000000000000000000000000000000000000000000000000000000f",
+    "description": "Line one\nline two"
+  },
+  {
+    "type": "SIGNINGID",
+    "policy": "CEL",
+    "identifier": "EQHXZ8M8AV:com.example.tool",
+    "cel_expr": "target.signing_time \u003e= timestamp('2025-01-01T00:00:00Z') \u0026\u0026\n  args.exists(a, a == \"--safe,mode\")",
+    "description": "Signed after 2025"
+  },
+  {
+    "type": "SIGNINGID",
+    "policy": "SILENT_GUI_BLOCKLIST",
+    "identifier": "platform:com.apple.Terminal",
+    "description": "Café terminal"
+  },
+  {
+    "type": "TEAMID",
+    "policy": "ALLOWLIST",
+    "identifier": "ABCDE12345",
+    "notification_app_name": "Example App, \"stable\"",
+    "description": "Example Corp"
+  }
+]
