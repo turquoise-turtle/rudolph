@@ -1,0 +1,11 @@
+identifier,type,policy,custom_msg,custom_url,event_detail_button_label,notification_app_name,cel_expr,description,collect_allowed_events
+0000000000000000000000000000000000000000000000000000000000000001,BINARY,BLOCKLIST,"Not allowed: ask ""IT"", please","https://help.example.com/block?sha=%file_sha%&a=1,2",Details,,,"Blocked tool, see ticket 42",false
+0000000000000000000000000000000000000000000000000000000000000002,BINARY,ALLOWLIST,,,,,,Build tool <internal> & co,true
+0000000000000000000000000000000000000000000000000000000000000003,BINARY,ALLOWLIST_COMPILER,,,,,," leading space",false
+ffeeddccbbaa99887766554433221100ffeeddcc,CDHASH,SILENT_TTY_BLOCKLIST,,,,,,,false
+000000000000000000000000000000000000000000000000000000000000000f,CERTIFICATE,SILENT_BLOCKLIST,,,,,,"Line one
+line two",false
+EQHXZ8M8AV:com.example.tool,SIGNINGID,CEL,,,,,"target.signing_time >= timestamp('2025-01-01T00:00:00Z') &&
+  args.exists(a, a == ""--safe,mode"")",Signed after 2025,false
+platform:com.apple.Terminal,SIGNINGID,SILENT_GUI_BLOCKLIST,,,,,,Café terminal,false
+ABCDE12345,TEAMID,ALLOWLIST,,,,"Example App, ""stable""",,Example Corp,false

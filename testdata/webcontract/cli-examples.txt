@@ -1,6 +1,7 @@
 # Commands rudolph-web shows for copying (plan section F1), one per line, exactly as rendered for the example values
-# below. Rudolph's internal/cli/webcommands test runs each with --dry-run against the real command tree; rudolph-web's
-# tests render the same strings from the same values. Every argument that comes from a Mac is single-quoted.
+# below. Rudolph's internal/cli/webcommands test runs each against the real command tree (a read as it is, a write with
+# --dry-run, a command that needs santactl parsed only); rudolph-web's tests render the same strings from the same
+# values. Every argument that comes from a Mac is single-quoted.
 #
 # Values: environment prod; machine AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA; group eng.
 ENV=prod rudolph rule deny -t binary -i '000000000000000000000000000000000000000000000000000000000000000e' --global --yes
@@ -28,3 +29,17 @@ ENV=prod rudolph rule deny -t signingid -i 'platform:com.apple.Terminal' --globa
 ENV=prod rudolph rule allow -t signingid -i 'EQHXZ8M8AV:com.google.GeminiMacOS' --machine 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA' --expires 24h --yes
 ENV=prod rudolph rule allow -t teamid -i 'ABCDE12345' --machine 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA' --expires 24h --yes
 ENV=prod rudolph rule allow -t cdhash -i 'ffeeddccbbaa99887766554433221100ffeeddcc' --machine 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA' --expires 24h --yes
+# The /admin/cli page (Useful CLI commands). Lines that read the table run as they are; lines that write run with
+# --dry-run; `info` and a rule from a file need santactl on a Mac and are only parsed; `rules import` is given
+# testdata/rulesfile/global-rules.csv under the name it reads.
+ENV=prod rudolph info
+ENV=prod rudolph rule allow -t signingid -f '/Applications/Example.app' --global --yes
+ENV=prod rudolph rules export -f global-rules.csv
+ENV=prod rudolph rules import -f global-rules.csv --dry-run
+ENV=prod rudolph rules import -f global-rules.csv --yes
+ENV=prod rudolph machine forget --machine 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA' --dry-run
+ENV=prod rudolph machine forget --machine 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA' --yes
+ENV=prod rudolph rules backfill-policy-index
+ENV=prod rudolph group members --rebuild --yes
+ENV=prod rudolph repair
+ENV=prod rudolph audit --since 400d
