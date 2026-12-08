@@ -140,7 +140,9 @@ rudolph rule update -t teamid -i ABCDE12345 --group eng --collect-allowed-events
 - Writing the rule again (`rudolph rule allow ... --group eng`), removing it, or deleting the group with `rudolph group delete --force` switches collection off. `rudolph group get <group>` marks flagged rules.
 - A change takes up to a minute to apply, as for other rules. The reads this adds to event uploads are described in [events-table.md](events-table.md#group-rules).
 
-Tools writing group rules must keep the collection index in step: `pkg/model/groups` does (`SetCollectAllowedEvents` for the flag; `PutRule`, `RemoveRule` and `DeleteGroup` take a rule out of the index themselves).
+Tools writing group rules must keep the collection index in step: `pkg/model/groups` does (`SetCollectAllowedEvents` for the flag; `PutRule`, `RemoveRule` and `DeleteGroup` take a rule out of the index themselves; `ReplaceRule` leaves a rule that still allows in the index and takes out one that no longer can collect).
+
+`groups.PutRule` creates a rule or writes an existing one again, and always switches its collection off. `groups.ReplaceRule` is for a tool that edits a rule in place, as rudolph-web does: it writes the rule at a given sort key again in one transaction with the `RulesVersion` bump, only if the row still exists. A rule that is missing, or was removed before the write, gives `ErrRuleGone` and nothing is written, so an edit never brings a removed rule back. The rule's type and identifier must give the same sort key (`ErrRuleIdentityChanged` otherwise). Collection stays on while the new policy is `ALLOWLIST` or `ALLOWLIST_COMPILER`; for a block or `CEL` the flag and the index entry are removed in the same transaction and the result's `CollectionEnded` is true.
 
 ### Ungrouped
 
