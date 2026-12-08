@@ -6,10 +6,10 @@ package fleet_test
 //
 //   - Macs are listed by paging the store table's DataType_MachineID index with DataType = SensorData: never a Scan.
 //   - The job only touches what its IAM role allows (deployments/fleet_test.go holds the role to the same list):
-//     store index DataType_MachineID Query (SensorData); store table Query of `Machine#*` and `GlobalRules`;
-//     store table GetItem of `GroupRegistry`, `GlobalConfig` and `FleetHealth`; events table Query of
-//     `UnknownSeen#*`; events table PutItem and BatchWriteItem of `FleetSnapshot#*` and `FleetPointer`. Nothing else,
-//     no other operation.
+//     store index DataType_MachineID Query (SensorData); store table Query of `Machine#*`, `MachineRules#*` and
+//     `GlobalRules`; store table GetItem of `GroupRegistry`, `GlobalConfig` and `FleetHealth`; store table PutItem of
+//     `Audit#*` (rule expiries, rule_expiry_audit_integration_test.go); events table Query of `UnknownSeen#*`; events
+//     table PutItem and BatchWriteItem of `FleetSnapshot#*` and `FleetPointer`. Nothing else, no other operation.
 //   - Rows are written before the pointer, and the pointer only once every row write has finished, so a reader never
 //     sees a half-written snapshot. The pointer is a conditional PutItem: an overlapping run that started earlier
 //     cannot move it back. A run that fails leaves the previous snapshot in place.
@@ -24,6 +24,7 @@ import (
 
 	"github.com/airbnb/rudolph/internal/fleet"
 	"github.com/airbnb/rudolph/internal/testutil/ddblocal"
+	rudolphtypes "github.com/airbnb/rudolph/pkg/types"
 )
 
 func smallFleet(t *testing.T) {
@@ -62,6 +63,9 @@ func TestFleet_NeverScans(t *testing.T) {
 func TestFleet_ReadsOnlyItsPartitions(t *testing.T) {
 	reset(t)
 	smallFleet(t)
+	// An expired machine rule, so the run also reads machine rules and writes an audit entry.
+	machineRules(t, machineRule{machine: machineID(1), ruleType: rudolphtypes.RuleTypeBinary, identifier: sha(1),
+		policy: rudolphtypes.RulePolicyAllowlist, expires: now.Add(-time.Hour)})
 	rec := run(t)
 	allowed := func(c *call) bool {
 		if len(c.keys) == 0 {
@@ -73,7 +77,9 @@ func TestFleet_ReadsOnlyItsPartitions(t *testing.T) {
 			case c.table == ddblocal.TableName && c.op == "Query" && c.index == "DataType_MachineID":
 				ok = k == "SensorData"
 			case c.table == ddblocal.TableName && c.op == "Query" && c.index == "":
-				ok = strings.HasPrefix(k, "Machine#") || k == "GlobalRules"
+				ok = strings.HasPrefix(k, "Machine#") || strings.HasPrefix(k, "MachineRules#") || k == "GlobalRules"
+			case c.table == ddblocal.TableName && c.op == "PutItem":
+				ok = strings.HasPrefix(k, "Audit#")
 			case c.table == ddblocal.TableName && c.op == "GetItem":
 				ok = k == "GroupRegistry" || k == "GlobalConfig" || k == "FleetHealth"
 			case c.table == ddblocal.EventsTableName && c.op == "Query" && c.index == "":
@@ -94,6 +100,15 @@ func TestFleet_ReadsOnlyItsPartitions(t *testing.T) {
 	}
 	if len(rec.calls) == 0 {
 		t.Fatal("no calls recorded")
+	}
+	audited := false
+	for _, c := range rec.calls {
+		if c.table == ddblocal.TableName && c.op == "PutItem" {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Error("the run wrote no audit entry for the expired machine rule")
 	}
 }
 

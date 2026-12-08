@@ -61,6 +61,8 @@ Machine-specific rules expire after 24 hours unless created with:
 
 Both flags are refused on global rules (which never expire) and together.
 
+An expired machine rule stops applying at once: rule download no longer sends it, and sends a Mac that holds it the rule's removal, or the global rule it overrode. DynamoDB's TTL deletes the row some days later. The daily fleet job records the expiry in the [audit trail](cli.md#the-audit-trail) as a `rule.expire` entry on `machine:<machine id>`, up to a day late but dated at the expiry, so it lines up with the Mac's events and other entries. It records rules that expired in the 7 days before a run, on Macs that have sensor data (a Mac that never synced, or last synced more than 90 days ago, is not looked at). Permanent rules and rules marked for removal are not recorded, and neither is a row that TTL deletes before a run sees it, or one overwritten by a new rule for the same target before a run. See [Rule expiries in the audit trail](fleet-health.md#rule-expiries-in-the-audit-trail).
+
 From the CLI, `rudolph rule allow|deny|silent|silent-gui|silent-tty|compiler` accept `--custom-msg`, `--custom-url`,
 `--event-detail-button-label` and `--notification-app-name`, and `rudolph rule cel --expression <expr>` creates CEL rules.
 CDHash rules must be given with `--identifier`.

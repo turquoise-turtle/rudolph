@@ -1,10 +1,14 @@
 // Package audit is Rudolph's audit trail: who changed rules, configuration, groups or machines, when, and how.
 //
-// Every write the CLI makes records an entry (actor "cli:<OS user>@<host name>"), and rudolph-web records its own
-// with the actor "web:<Entra user>". Entries are kept in the store table:
+// Every write the CLI makes records an entry (actor "cli:<OS user>@<host name>"), rudolph-web records its own with the
+// actor "web:<Entra user>", and the daily fleet job (internal/fleet) records the expiry of machine rules, which is no
+// write, with the actor "system:fleet-job". Entries are kept in the store table:
 //
 //	PK: Audit#<YYYY-MM-DD>                      one partition per UTC day
 //	SK: <unix nanoseconds, 19 digits>#<random>  sorts by time; the suffix keeps entries of the same instant apart
+//
+// The fleet job's entries are dated at the expiry, not at the run, and their suffix is derived from the rule instead
+// of random (PutItemInputAt), so a run that sees an expiry again does not record it twice.
 //
 // Entries never expire (they carry no ExpiresAfter), are written with a conditional put so one is never overwritten,
 // and are read with List, which queries day partitions from tomorrow (for writers whose clock runs ahead) back, at most
@@ -49,7 +53,7 @@ const MaxLookback = 400 * 24 * time.Hour
 // Entry is one change recorded in the audit trail
 type Entry struct {
 	Time time.Time `dynamodbav:"-"`
-	// Actor is who made the change: "cli:<OS user>@<host name>" or "web:<Entra user>"
+	// Actor is who made the change: "cli:<OS user>@<host name>", "web:<Entra user>" or "system:fleet-job"
 	Actor string `dynamodbav:"Actor"`
 	// Action is what was done, e.g. "rule.add" or "config.temporary-mode"
 	Action string `dynamodbav:"Action"`
@@ -110,6 +114,16 @@ func sortKey(t time.Time) (string, error) {
 
 // newItem checks the entry and returns the item that stores it at the clock's current time
 func newItem(timeProvider clock.TimeProvider, entry Entry) (*item, error) {
+	at := timeProvider.Now().UTC()
+	sk, err := sortKey(at)
+	if err != nil {
+		return nil, fmt.Errorf("failed to make the audit entry's key: %w", err)
+	}
+	return newItemWithKey(entry, at, sk)
+}
+
+// newItemWithKey checks the entry and its sort key and returns the item that stores it at the time at
+func newItemWithKey(entry Entry, at time.Time, sk string) (*item, error) {
 	switch {
 	case entry.Actor == "":
 		return nil, errors.New("an audit entry needs an actor")
@@ -118,12 +132,12 @@ func newItem(timeProvider clock.TimeProvider, entry Entry) (*item, error) {
 	case entry.Target == "":
 		return nil, errors.New("an audit entry needs a target")
 	}
-	entry.Time = timeProvider.Now().UTC()
-	entry.ExpiresAfter = 0
-	sk, err := sortKey(entry.Time)
-	if err != nil {
-		return nil, fmt.Errorf("failed to make the audit entry's key: %w", err)
+	if !sortKeyFormat.MatchString(sk) {
+		// List's cursors refuse any other key, so an entry stored under one could not be paged past.
+		return nil, fmt.Errorf("an audit entry's sort key must be 19 digits of Unix nanoseconds, '#' and 12 hex digits, not %q", sk)
 	}
+	entry.Time = at.UTC()
+	entry.ExpiresAfter = 0
 	return &item{
 		PK:         partitionKey(entry.Time),
 		SK:         sk,
@@ -153,6 +167,24 @@ func PutItemInput(timeProvider clock.TimeProvider, table string, entry Entry) (*
 	if err != nil {
 		return nil, err
 	}
+	return putItemInput(table, row)
+}
+
+// PutItemInputAt is PutItemInput for an entry dated at instead of now, with a key the caller derives from what the
+// entry records instead of a random one: suffix is the 12 lower-case hex digits after the time in the sort key. It is
+// for a writer that learns of a change after it happened and may see it again (the fleet job, of a rule's expiry): the
+// same change gives the same key, so the conditional put refuses the second write and the trail holds one entry, where
+// the change happened. The caller must tell that refusal (ConditionalCheckFailedException) from a failure. It refuses
+// an entry as Record does, and a time or suffix that would not make a key List can page over.
+func PutItemInputAt(table string, entry Entry, at time.Time, suffix string) (*awsdynamodb.PutItemInput, error) {
+	row, err := newItemWithKey(entry, at, fmt.Sprintf("%019d#%s", at.UnixNano(), suffix))
+	if err != nil {
+		return nil, err
+	}
+	return putItemInput(table, row)
+}
+
+func putItemInput(table string, row *item) (*awsdynamodb.PutItemInput, error) {
 	av, err := attributevalue.MarshalMap(row)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal the audit entry: %w", err)
