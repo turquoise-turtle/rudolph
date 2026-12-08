@@ -1248,7 +1248,7 @@ Capture: the deletion protection apply and both destroy outputs.
 | 502 or 504 | the handler timed out or crashed: `Task timed out` or a panic in its log group; `lambda_timeouts` |
 | Sync succeeds but no events | the sync was clean (no events then), or eventupload answered 500 (events table write failed: IAM `prod_rudolph_events_write_policy`, throttling) |
 | Allowed executions not stored | `EnableAllEventUpload` not on for the Mac, rule not flagged (`rudolph rule get`), or the 60-second cache; eventupload log lines starting `eventupload: could not read` |
-| Fleet health "not computed yet" | fleet job log group; `aws lambda invoke` it by hand (9.1); its role may only read `SensorData` in the `DataType_MachineID` index, `Machine#*`, `GlobalRules`, `GroupRegistry`, `GlobalConfig`, `FleetHealth` and `UnknownSeen#*`, and write `FleetSnapshot#*` and `FleetPointer` |
+| Fleet health "not computed yet" | fleet job log group; `aws lambda invoke` it by hand (9.1); its role may only read `SensorData` in the `DataType_MachineID` index, `Machine#*`, `MachineRules#*`, `GlobalRules`, `GroupRegistry`, `GlobalConfig`, `FleetHealth` and `UnknownSeen#*`, and write `FleetSnapshot#*`, `FleetPointer` and, in the store table, `Audit#*` |
 | Top lists "not computed yet" | ranker log group; `aws lambda invoke` it by hand (9.1); its role may only touch `BinaryDay#`, `BinarySeen#`, `TopSnapshot#` and `Top#` |
 | Budget shows no spend | the `Name` cost allocation tag is not active yet (2.6), or was activated less than 24 hours ago |
 | rudolph-web 500 on every page | `/aws/lambda/<web prefix>_rudolph_web`: `config: ... is required` (second apply missing), SSM parameter errors |

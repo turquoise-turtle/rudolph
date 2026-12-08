@@ -3,6 +3,8 @@
 // is for Lockdown, and writes a snapshot to the events table: list rows first, then one pointer holding every count. A
 // page view then reads the pointer and one bounded Query, never the fleet.
 //
+// The same walk reads each Mac's machine rules and records those that expired in the audit trail (expiry.go).
+//
 // It publishes no metrics and sends no notifications. Its one alarm is built from Lambda's own Invocations and Errors,
 // so a run that cannot finish must return an error.
 package fleet
@@ -37,7 +39,7 @@ const (
 	// stores none. An alias: the one default is fleethealth's.
 	DefaultMinSantaVersion = fleethealth.DefaultMinSantaVersion
 
-	// DefaultMaxMacs bounds a run. About two reads and one write call a Mac, 32 Macs at a time, fit 250,000 Macs in
+	// DefaultMaxMacs bounds a run. About three reads and one write call a Mac, 32 Macs at a time, fit 250,000 Macs in
 	// the Lambda's 900 seconds; past that the walk would have to be split across invocations. A run that finds more
 	// fails before writing anything, and the job's alarm fires.
 	DefaultMaxMacs = 250_000
@@ -86,7 +88,8 @@ type Options struct {
 	Client Client
 	// Table is the events table (EVENTS_DYNAMODB_NAME): unknown markers are read from it, the snapshot is written to it.
 	Table string
-	// StoreTable is the store table (DYNAMODB_NAME): Macs, configuration, groups and global rules.
+	// StoreTable is the store table (DYNAMODB_NAME): Macs, configuration, groups, global rules and machine rules are
+	// read from it, and the audit entries of expired machine rules are written to it.
 	StoreTable string
 	// Now defaults to time.Now.
 	Now func() time.Time
@@ -108,8 +111,9 @@ type run struct {
 	rules     map[string]struct{}
 	rulesErr  error
 
-	mu     sync.Mutex
-	totals totals
+	mu      sync.Mutex
+	totals  totals
+	expired expiryCounts
 }
 
 // totals is what the pointer holds.
@@ -122,7 +126,9 @@ type totals struct {
 type readinessCounts struct{ Macs, Ready, Few, Many, Unmeasured, Locked int }
 
 // Run builds one snapshot and moves the pointer to it. Rows are written before the pointer, so a reader never sees a
-// half-written snapshot; a failed run leaves the pointer on the previous snapshot and returns an error.
+// half-written snapshot; a failed run leaves the pointer on the previous snapshot and returns an error. On the way it
+// records the machine rules that expired in the audit trail (expiry.go); if only that fails, the snapshot and the
+// pointer are written all the same and Run returns an error after them.
 func Run(ctx context.Context, opts Options) error {
 	if opts.Client == nil || opts.Table == "" || opts.StoreTable == "" {
 		return errors.New("fleet: Client, Table and StoreTable are required")
@@ -243,7 +249,10 @@ func Run(ctx context.Context, opts Options) error {
 	log.Printf("fleet: macs=%d rules=%d attention=%d stale=%d incomplete=%d ready=%d locked=%d stale_days=%d holiday=%t min_santa_version=%s seconds=%.1f",
 		r.totals.macs, len(r.rules), r.totals.attention, r.totals.health[categoryStale], r.totals.health[categoryIncomplete],
 		all.Ready, all.Locked, staleDays, holiday, minSantaVersion, time.Since(started).Seconds())
-	return nil
+	if n := r.expired; n.recorded+n.known+n.failed > 0 {
+		log.Printf("fleet: rule expiries: recorded=%d already_recorded=%d failed=%d", n.recorded, n.known, n.failed)
+	}
+	return r.expired.err()
 }
 
 func (r *run) getStoreItem(ctx context.Context, pk, sk string) (map[string]types.AttributeValue, error) {
@@ -310,6 +319,7 @@ func (r *run) machine(ctx context.Context, id string) error {
 		return nil
 	}
 	rep := classify(m, r.settings)
+	r.expiries(ctx, id)
 
 	// A Mac Rudolph already intends to lock needs no readiness figure, so its markers are not read at all: as a fleet
 	// moves to Lockdown the job's reads, and its cost, fall with it.

@@ -117,7 +117,9 @@ RANKER_RULE_LOOKUPS = 300
 RANKER_LAMBDA = (0.256, 10.0)
 
 # Fleet job (docs/fleet-health.md), per Mac and run, as TestCOST_FleetRunCapacityPerMac measures: half a read unit for
-# the Mac's own rows; in monitor mode about 3 more for its unknown markers (about 100 in the 30-day window, about 230
+# the Mac's own rows; up to half a read unit for its machine rules, read to record rule expiries in the audit trail
+# (the minimum a Query is billed, taken in full here; DynamoDB Local reports none for a Mac without machine rules, so
+# the test's figures leave it out); in monitor mode about 3 more for its unknown markers (about 100 in the 30-day window, about 230
 # bytes each), which are not read once Rudolph intends the Mac to be in Lockdown; about 2.5 rows written (readiness for
 # the fleet and for 1.5 groups, and a health row for some Macs), one write unit each. Each run also lists the Macs
 # (about 100 bytes each in the index) and, when any Mac has an unknown binary to check, reads the global rules once.
@@ -128,6 +130,7 @@ RANKER_LAMBDA = (0.256, 10.0)
 # write); Lockdown, with a tenth of the events, a tenth of that.
 FLEET_RUNS_PER_MONTH = DAYS
 FLEET_MAC_READ_UNITS = 0.5
+FLEET_MACHINE_RULES_READ_UNITS = 0.5
 FLEET_MARKER_READ_UNITS = 3.0
 FLEET_ROWS_PER_MAC = 2.5
 FLEET_INDEX_BYTES_PER_MAC = 100
@@ -219,7 +222,7 @@ def fleet_markers(p: dict, macs: int, lockdown: bool = False) -> float:
 
 def fleet_job(p: dict, macs: int, rules: int, runs: float, lockdown: bool = False) -> float:
     """The fleet job a month, without its alarm."""
-    reads = macs * FLEET_INDEX_BYTES_PER_MAC / 4096 * 0.5 + macs * FLEET_MAC_READ_UNITS + 1.5
+    reads = macs * FLEET_INDEX_BYTES_PER_MAC / 4096 * 0.5 + macs * (FLEET_MAC_READ_UNITS + FLEET_MACHINE_RULES_READ_UNITS) + 1.5
     if not lockdown:
         reads += macs * FLEET_MARKER_READ_UNITS + math.ceil(rules * RULE_ROW_BYTES / 4096) / 2
     rows = macs * FLEET_ROWS_PER_MAC

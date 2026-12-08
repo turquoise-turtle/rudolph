@@ -191,11 +191,11 @@ The fleet health lists and Lockdown readiness figures ([fleet-health.md](./fleet
 | 1,000 Macs, US$ a month | Monitor mode | Lockdown |
 |---|---:|---:|
 | Unknown markers written by eventupload: one write unit per unknown binary per upload, about 25 a Mac a day in monitor mode and a tenth of that in Lockdown, plus their storage (about 100 markers of about 230 bytes a Mac) | 0.49 | 0.05 |
-| Fleet job, once a day: per Mac half a read unit for its own rows, about 3 for its unknown markers (not read for a Mac Rudolph intends to lock) and about 2.5 rows written; 13 read units to list the Macs, about 22 for 1,000 global rules; a few seconds of Lambda at 256 MB; rows kept 3 days | 0.06 | 0.05 |
+| Fleet job, once a day: per Mac half a read unit for its own rows, up to half a read unit for its machine rules (read to record rule expiries in the audit trail), about 3 for its unknown markers (not read for a Mac Rudolph intends to lock) and about 2.5 rows written; 13 read units to list the Macs, about 22 for 1,000 global rules; a few seconds of Lambda at 256 MB; rows kept 3 days | 0.06 | 0.05 |
 | The job's alarm: 2 alarm metrics (the function's `Invocations` and `Errors`, which Lambda publishes for free); only with `alarm_sns_topic_arn` | 0.20 | 0.20 |
 | Total | 0.75 | 0.30 |
 
-- The per-Mac figures are measured by `TestCOST_FleetRunCapacityPerMac` (3.6 read units and 2.5 write units a Mac a run in monitor mode with 100 markers, 0.6 and 2.5 when locked) and `TestCOST_UnknownMarkersAddOneWritePerBinary` (one write unit a marker). How many markers a Mac writes a day is a guess, like the 50 events a day it comes from.
+- The per-Mac figures are measured by `TestCOST_FleetRunCapacityPerMac` (3.6 read units and 2.5 write units a Mac a run in monitor mode with 100 markers, 0.6 and 2.5 when locked; its Macs have no machine rules, and DynamoDB Local reports no read units for a `Query` that finds nothing, so the estimate adds half a read unit a Mac for the machine rules on top) and `TestCOST_UnknownMarkersAddOneWritePerBinary` (one write unit a marker). How many markers a Mac writes a day is a guess, like the 50 events a day it comes from.
 - Without an SNS topic the alarm is not created, and the totals are US$0.55 and US$0.10.
 - The job publishes no custom metrics and no metric filter reads its log, so nothing else is billed for it.
 - Running the job more often than once a day multiplies its row: hourly would cost about US$1.50 a month at 1,000 Macs. The markers do not depend on the schedule.

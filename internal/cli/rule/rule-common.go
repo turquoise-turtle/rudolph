@@ -213,24 +213,12 @@ func applyPolicyForPath(timeProvider clock.TimeProvider, client dynamodb.DynamoD
 // ruleSummary describes a rule for the audit trail, e.g. "BINARY rule ab12... BLOCKLIST"; extra is appended after a
 // comma
 func ruleSummary(ruleType types.RuleType, identifier string, policy types.Policy, extra string) string {
-	policyName, err := policy.MarshalText()
-	if err != nil {
-		policyName = []byte(fmt.Sprint(policy))
-	}
-	summary := fmt.Sprintf("%s rule %s %s", ruleTypeName(ruleType), identifier, policyName)
-	if extra != "" {
-		summary += ", " + extra
-	}
-	return summary
+	return rules.AuditSummary(ruleType, identifier, policy, extra)
 }
 
-// auditExpiryText formats when a machine rule expires for an audit record summary: plain UTC, because the summary is
-// stored and read later from anywhere. The zero time is never.
+// auditExpiryText formats when a machine rule expires for an audit record summary: plain UTC. The zero time is never.
 func auditExpiryText(expires time.Time) string {
-	if expires.IsZero() {
-		return "never"
-	}
-	return expires.UTC().Format(time.RFC3339)
+	return rules.AuditExpiryText(expires)
 }
 
 // ruleTypeName returns Santa's name of a rule type, e.g. TEAMID

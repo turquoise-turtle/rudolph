@@ -1,7 +1,7 @@
 // The fleet Lambda, run by an EventBridge Scheduler schedule (once a day by default): it rebuilds the web view's fleet
 // health lists and Lockdown readiness figures in the events table named by EVENTS_DYNAMODB_NAME, from the Macs,
-// configuration, groups and global rules in the store table named by DYNAMODB_NAME. See internal/fleet and
-// docs/fleet-health.md.
+// configuration, groups and global rules in the store table named by DYNAMODB_NAME. On the same walk it records the
+// machine rules that expired in the store table's audit trail. See internal/fleet and docs/fleet-health.md.
 //
 // A run that fails returns its error, so Lambda counts it in Errors: the job's only alarm is "no successful run for
 // N days", built from Lambda's own metrics.

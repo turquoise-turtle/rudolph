@@ -1,7 +1,8 @@
 #
 # Fleet job: a scheduled Lambda (once a day by default, see fleet_schedule_expression) that walks every Mac and
 # rebuilds the web view's fleet health lists and Lockdown readiness figures (a snapshot and one pointer in the events
-# table). Code: cmd/fleet, internal/fleet. What the lists mean, limits and cost: docs/fleet-health.md.
+# table). On the same walk it records the machine rules that expired in the audit trail. Code: cmd/fleet,
+# internal/fleet. What the lists mean, limits and cost: docs/fleet-health.md.
 #
 # It publishes no metrics and sends no notifications. Its one alarm, fleet_job below, is built from Lambda's own
 # metrics, which cost nothing.
@@ -92,8 +93,9 @@ data "aws_iam_policy_document" "fleet" {
     }
   }
 
-  # Each Mac's own rows (config, sensor data, groups, sync state), and the sort keys of the global rules, to tell which
-  # unknown binaries a rule now covers.
+  # Each Mac's own rows (config, sensor data, groups, sync state), its machine rules, to find those that expired, and
+  # the sort keys of the global rules, to tell which unknown binaries a rule now covers. MachineRules#* is named on
+  # its own: a LeadingKeys pattern matches the whole partition key, so Machine#* does not cover it.
   statement {
     actions = [
       "dynamodb:Query",
@@ -106,7 +108,7 @@ data "aws_iam_policy_document" "fleet" {
     condition {
       test     = "ForAllValues:StringLike"
       variable = "dynamodb:LeadingKeys"
-      values   = ["Machine#*", "GlobalRules"]
+      values   = ["Machine#*", "MachineRules#*", "GlobalRules"]
     }
 
     condition {
@@ -137,6 +139,41 @@ data "aws_iam_policy_document" "fleet" {
       test     = "Null"
       variable = "dynamodb:LeadingKeys"
       values   = ["false"]
+    }
+  }
+
+  # Rule expiries in the audit trail: put only. The job never reads, updates or deletes an entry; its puts are
+  # conditional, so it cannot replace one either, but IAM cannot require that.
+  statement {
+    actions = [
+      "dynamodb:PutItem",
+    ]
+
+    resources = [
+      module.rule_store.dynamodb_table_arn,
+    ]
+
+    condition {
+      test     = "ForAllValues:StringLike"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["Audit#*"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["false"]
+    }
+
+    # Audit entries never carry ExpiresAfter (pkg/model/audit), the store table's TTL attribute: an entry put with one
+    # would be deleted. For PutItem, dynamodb:Attributes holds the item's top-level attribute names, and with
+    # ForAllValues a request without the name passes. The same condition as rudolph-web's AppendRudolphAudit
+    # statement, and like it not yet confirmed against real AWS: after the first run, check that the job's log has no
+    # "rule expiry not recorded" line (docs/deploy.md, upgrade step 39).
+    condition {
+      test     = "ForAllValues:StringNotEquals"
+      variable = "dynamodb:Attributes"
+      values   = ["ExpiresAfter"]
     }
   }
 
@@ -216,7 +253,7 @@ resource "aws_lambda_function" "fleet" {
   # Memory Used (docs/fleet-health.md, "Limits").
   memory_size = 256
 
-  # The Lambda maximum. A run makes about two reads and one write call a Mac, 32 Macs at a time, and paces its rows at
+  # The Lambda maximum. A run makes about three reads and one write call a Mac, 32 Macs at a time, and paces its rows at
   # 1,000 a second: seconds for 1,000 Macs, a few minutes for 100,000. A run that times out counts in Errors and
   # leaves the previous snapshot in place.
   timeout = 900

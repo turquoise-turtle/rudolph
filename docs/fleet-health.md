@@ -7,6 +7,8 @@ Once a day a Lambda of its own, the fleet job (`PREFIX_rudolph_fleet`, code in `
 
 The job writes its answers to the events table as a snapshot. A page view reads one pointer item and one bounded `Query`, never the fleet. Rudolph's sync never reads any of it. The item layouts are in [Events table](events-table.md#fleet-health-and-readiness-rows).
 
+On the same walk the job records the machine rules that expired in the audit trail, which nothing else does: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
+
 The figures are as old as the last run: up to a day with the default schedule. The pointer's `GeneratedAt` says when that was.
 
 ## Health categories
@@ -143,7 +145,7 @@ The sync token is shared by the fleet, and whoever holds it can already write se
 
 - They can make any Mac look unhealthy or unready, by forging its preflight or uploading invented hashes. They cannot make a Mac look ready by adding data: counts only go up, and a capped Mac is never ready.
 - They can make a Mac they control look ready by not uploading. The `Unmeasured` gates cover the known ways; watch a Mac's events for its first days in Lockdown.
-- Invented machine IDs inflate `Macs` and cost the job about four read units and three write units each a run, until their sensor data expires after 90 days. Above `FLEET_MAX_MACS` (250,000) the run fails without writing anything and the job's alarm fires.
+- Invented machine IDs inflate `Macs` and cost the job about four and a half read units and three write units each a run, until their sensor data expires after 90 days. Above `FLEET_MAX_MACS` (250,000) the run fails without writing anything and the job's alarm fires.
 - A Mac's markers cost the job nothing beyond the 1,001 it reads.
 
 ## How a run works
@@ -151,17 +153,35 @@ The sync token is shared by the fleet, and whoever holds it can already write se
 1. It reads the stale threshold, the group registry and the global configuration (three `GetItem` on the store table).
 2. It lists every Mac by paging the store table's `DataType_MachineID` index for sensor data rows. It never scans. Above `FLEET_MAX_MACS` it fails before writing anything.
 3. For each Mac, 32 at a time, it reads the Mac's configuration, sensor data, groups and sync state with one `Query` of the Mac's partition and, unless the Mac is Locked, its unknown markers with one `Query` limited to 1,001 rows. It then writes the Mac's rows with `BatchWriteItem`.
-4. The global rules' sort keys are read once, when the first Mac has an unknown binary to check. A fleet that is all in Lockdown never reads them.
-5. It writes the pointer, on the condition that the stored pointer is absent or names an older snapshot. Snapshot IDs sort by time.
+4. For each of those Macs it also reads the machine rules, one `Query` of the Mac's `MachineRules#<machine id>` partition, and records a `rule.expire` entry in the audit trail for each rule that expired in the 7 days before the run: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
+5. The global rules' sort keys are read once, when the first Mac has an unknown binary to check. A fleet that is all in Lockdown never reads them.
+6. It writes the pointer, on the condition that the stored pointer is absent or names an older snapshot. Snapshot IDs sort by time.
 
 - **A reader never sees half a snapshot**: every row is written before the pointer.
-- **A failed run changes nothing**: the pointer stays on the previous snapshot, and the function returns the error, which Lambda counts in `Errors`. The next day's run starts again from scratch, so failed runs are not retried.
+- **A failed run changes nothing**: the pointer stays on the previous snapshot, and the function returns the error, which Lambda counts in `Errors`. The next day's run starts again from scratch, so failed runs are not retried. The one exception is a run in which only the audit trail failed, below.
 - **Overlapping runs** (a schedule delivered twice, or a run by hand) are harmless: the one that started earlier cannot move the pointer back.
 - **Rows expire 3 days after they are written.** A reader paging an older snapshot keeps finding its rows after a newer run. If the job stops, the pointer outlives its rows and the web view says the lists have not been computed since `GeneratedAt`.
 - **Rows enter no index.** They have no `TS`, `Fleet` or `Decision`, so each costs one write unit.
 - **Writes are paced** at 1,000 rows a second, so a large fleet's rows are not throttled in the one partition every Mac has a row in, and the job does not take the events table's capacity from eventupload.
 
 The job's code shares Rudolph's own logic rather than restating it: the intended mode comes from `pkg/model/machineconfiguration` (`IntendedFromStored`, `IntendedClientMode`) and `pkg/model/groups` (`MachineClientMode`, `Effective`), the same functions preflight and rule download use; marker fields follow `pkg/counterfields`; rule keys come from `rules.CoveringSortKeys`, which the ranker uses too; and the snapshot mechanics (`internal/snapshot`) are the ranker's.
+
+### Rule expiries in the audit trail
+
+A machine rule's expiry is not a write. Rule download stops sending the rule once `ExpiresAfter` has passed, and DynamoDB's TTL deletes the row some days later, so nothing else records that a temporary rule ran out. The job walks every Mac anyway, so it records it:
+
+- **What is read.** One `Query` of the Mac's `MachineRules#<machine id>` partition on the store table, for every Mac the run walks, Locked or not. The partition is read to its end, page after page: a read cut short at a row limit would lose the expiries after it for good, because every later run would stop at the same row. Only admins write machine rules, so the partition is small.
+- **What is recorded.** One entry for each rule whose `ExpiresAfter` is at or before the run's time and no more than 7 days before it. The 7 days cover a run that failed and rows that TTL has not deleted yet. Permanent rules, rules not yet expired, rules that expired more than 7 days before the run, and rows marked for removal (`DeleteOnNextSync`, or policy `REMOVE`: the removal was recorded when an admin made it) are not recorded. Global and group rules never expire.
+- **The entry.** Actor `system:fleet-job`, action `rule.expire`, target `machine:<machine id>`, and a summary like `rule.add`'s: `SIGNINGID rule EQHXZ8M8AV:com.example.tool ALLOWLIST, expired 2026-11-21T04:11:11Z`. It is dated at the expiry, not at the run, so it appears up to a day late (longer after a failed run) but sits in the trail where the rule ran out, in line with the Mac's other entries and events.
+- **Once only.** The entry's sort key is the expiry time and 12 hex digits derived from the machine ID, the rule's key and `ExpiresAfter`, and the put is conditional (`attribute_not_exists`). A later run that still sees the row puts the same key, DynamoDB refuses it, and the job treats that refusal as "already recorded". The job cannot read the trail; it does not need to.
+- **A failed audit write does not stop the run.** If the machine rules cannot be read or an audit entry cannot be written, the job logs `fleet: rule expiry not recorded in the audit trail: ...`, carries on, and still writes every row and the pointer. The run then returns an error naming the audit trail, so Lambda counts it in `Errors` and the alarm sees it. The next run records what was missed, as long as it is still within the 7 days.
+- **The log.** A run that found expiries logs `fleet: rule expiries: recorded=<n> already_recorded=<n> failed=<n>`.
+
+What is not recorded:
+
+- **Rules of a Mac the job does not walk.** The job lists Macs by their sensor data. A machine rule created for a Mac that never synced, or whose sensor data expired (90 days after its last sync), is not read, so its expiry is not recorded.
+- **A row deleted before a run sees it.** TTL usually takes a few days, but if it deletes an expired row before the next successful run, there is nothing left to read.
+- **A rule replaced before a run sees it.** `rudolph rule ...` for the same target and `rudolph rule update --expires` overwrite the row. If an expired rule is overwritten by a new rule, or given a new expiry, before a run, the old expiry is gone; the trail has the `rule.add` or `rule.update` that replaced it.
 
 ### Permissions
 
@@ -170,13 +190,14 @@ The job has its own role, `PREFIX_rudolph_fleet_role`, with every statement limi
 | Resource | Actions | Partitions |
 |---|---|---|
 | store table index `DataType_MachineID` | `Query` | `SensorData` |
-| store table | `Query` | `Machine#*`, `GlobalRules` |
+| store table | `Query` | `Machine#*`, `MachineRules#*`, `GlobalRules` |
 | store table | `GetItem` | `GroupRegistry`, `GlobalConfig`, `FleetHealth` |
+| store table | `PutItem` | `Audit#*`, and only items without `ExpiresAfter` |
 | events table | `Query` | `UnknownSeen#*` |
 | events table | `PutItem`, `BatchWriteItem` | `FleetSnapshot#*`, `FleetPointer` |
 | its own log group | `logs:CreateLogStream`, `logs:PutLogEvents` | |
 
-It has no KMS statement: the store key's policy lets the account's principals use the key through DynamoDB, and names this role among Rudolph's Lambdas when `store_kms_key_user_arns` narrows it. The ranker's role is unchanged, and eventupload gains only `UnknownSeen#*`.
+It has no KMS statement: the store key's policy lets the account's principals use the key through DynamoDB, and names this role among Rudolph's Lambdas when `store_kms_key_user_arns` narrows it. The ranker's role is unchanged, and eventupload gains only `UnknownSeen#*`. On the audit trail the job may only put entries: it cannot read, update or delete one, and its puts are conditional, so it does not overwrite one either.
 
 ## Schedule and alarm
 
@@ -204,9 +225,10 @@ fleet: macs=1000 rules=1200 attention=41 stale=30 incomplete=2 ready=310 locked=
 
 ## Limits
 
-- **Time.** The function has the Lambda maximum of 900 seconds. A run is about two reads and one write call a Mac, 32 Macs at a time, with rows paced at 1,000 a second: a few seconds for 1,000 Macs, about 5 minutes for 100,000. `FLEET_MAX_MACS` (default 250,000) is where a run stops fitting; past it the walk would have to be split across invocations, which is not built.
+- **Time.** The function has the Lambda maximum of 900 seconds. A run is about three reads and one write call a Mac, 32 Macs at a time, with rows paced at 1,000 a second: a few seconds for 1,000 Macs, about 5 minutes for 100,000. `FLEET_MAX_MACS` (default 250,000) is where a run stops fitting; past it the walk would have to be split across invocations, which is not built.
 - **Memory.** 256 MB. A run holds every machine ID (about 60 bytes each) and the global rules' sort keys (about 10 MB for 80,000 rules). Rows are written as the walk goes and never held. Compare `macs=` and `rules=` in the log line with `Max Memory Used` on the `REPORT` line, and raise `memory_size` in `fleet.tf` if that nears the limit. This has not been measured at 100,000 Macs.
 - **A Mac's partition is read whole.** A Mac that reports hundreds of long directory groups has a large reported-groups item, which costs that Mac up to 8 read units instead of half of one.
+- **A Mac's machine rules are read whole** too, for [rule expiries](#rule-expiries-in-the-audit-trail): about half a read unit for every 25 small rules. A Mac with 1,000 machine rules costs about 20 read units a run.
 - **Group and machine rules are not counted** towards pending, and neither are certificate or CDHash rules, so a fleet that allows software mostly through those will look less ready than it is.
 
 ## Cost
@@ -215,4 +237,5 @@ About US$0.75 a month for 1,000 Macs in monitor mode and about US$0.30 once most
 
 - The markers are most of it in monitor mode: one write unit per unknown binary per upload.
 - The job costs about 3.5 read units and 2.5 write units a Mac a run in monitor mode, and about half a read unit and the same writes for a Mac Rudolph intends to lock, because its markers are not read. Both the marker writes and the job's reads fall as Macs move to Lockdown.
+- Reading each Mac's machine rules adds up to half a read unit a Mac a run for a Mac with few or none, the least a `Query` is billed: under US$0.01 a month for 1,000 Macs and about US$0.20 for 100,000. Each expiry recorded is one write unit, once, and each later run that sees the same row is refused one more; the entries are kept forever, at about 300 bytes each.
 - The schedule is the lever for the job's share: hourly runs would cost 24 times as much for lists that change slowly.
