@@ -10,11 +10,16 @@ package deployments
 //   - Role aws_iam_role.fleet (path /rudolph/), least privilege, every dynamodb:LeadingKeys condition paired with its
 //     Null check, no Scan, no KMS, CloudWatch or SNS statement, no managed policy:
 //       store index DataType_MachineID  Query                      SensorData
-//       store table                     Query                      Machine#*, GlobalRules
+//       store table                     Query                      Machine#*, MachineRules#*, GlobalRules
 //       store table                     GetItem                    GroupRegistry, GlobalConfig, FleetHealth
+//       store table                     PutItem                    Audit#*
 //       events table                    Query                      UnknownSeen#*
 //       events table                    PutItem, BatchWriteItem    FleetSnapshot#*, FleetPointer
-//     and logs:CreateLogStream and logs:PutLogEvents on its own log group only. Its ARN is passed to the store module
+//     and logs:CreateLogStream and logs:PutLogEvents on its own log group only. MachineRules#* and Audit#* are for rule
+//     expiries in the audit trail (owner approved 2026-12-08): the job reads each Mac's machine rules and records a
+//     rule.expire entry per expired rule. It may only put audit entries, never read, update or delete them; the
+//     statement may also refuse a put naming ExpiresAfter, as rudolph-web's AppendRudolphAudit does. Statements are
+//     compared action by action and key by key, so how they are grouped is free. Its ARN is passed to the store module
 //     so a narrowed store key keeps allowing it (data_exposure_test.go's tableRoles).
 //   - Schedule: an EventBridge Scheduler schedule on var.fleet_schedule_expression (default once a day, "rate(1 day)",
 //     validated like the ranker's) in var.fleet_schedule_timezone (default "UTC"), no retries, through a scheduler
@@ -227,6 +232,13 @@ func TestFleetIAM_LeastPrivilege(t *testing.T) {
 			for _, cond := range nested(st, "condition") {
 				variable, _ := literal(cond.Body.Attributes["variable"])
 				test, _ := literal(cond.Body.Attributes["test"])
+				if variable == "dynamodb:Attributes" {
+					// Only a narrowing that keeps ExpiresAfter (the TTL attribute) off audit entries is allowed.
+					if strings.Join(names, ",") != "dynamodb:PutItem" || test != "ForAllValues:StringNotEquals" || !strings.Contains(squash(blockText(t, module, cond)), `"ExpiresAfter"`) {
+						t.Errorf("fleet statement has an unexpected condition on dynamodb:Attributes: %s", text)
+					}
+					continue
+				}
 				if variable != "dynamodb:LeadingKeys" {
 					t.Errorf("fleet statement has a condition on %s", variable)
 					continue
@@ -251,20 +263,35 @@ func TestFleetIAM_LeastPrivilege(t *testing.T) {
 			if !forAll || !null {
 				t.Errorf("fleet statement %s: LeadingKeys condition %v, Null check %v; want both", text, forAll, null)
 			}
-			sort.Strings(keys)
-			got = append(got, fleetStatement{resource, strings.Join(names, ","), strings.Join(keys, ",")}.String())
+			// One grant per action and key, so that statements may be split or merged.
+			for _, name := range names {
+				for _, key := range keys {
+					got = append(got, fleetStatement{resource, name, key}.String())
+				}
+			}
 		}
 	}
-	want := []string{
-		fleetStatement{"events table", "dynamodb:BatchWriteItem,dynamodb:PutItem", "FleetPointer,FleetSnapshot#*"}.String(),
-		fleetStatement{"events table", "dynamodb:Query", "UnknownSeen#*"}.String(),
-		fleetStatement{"store index DataType_MachineID", "dynamodb:Query", "SensorData"}.String(),
-		fleetStatement{"store table", "dynamodb:GetItem", "FleetHealth,GlobalConfig,GroupRegistry"}.String(),
+	var want []string
+	for _, st := range []fleetStatement{
+		{"events table", "dynamodb:BatchWriteItem,dynamodb:PutItem", "FleetPointer,FleetSnapshot#*"},
+		{"events table", "dynamodb:Query", "UnknownSeen#*"},
+		{"store index DataType_MachineID", "dynamodb:Query", "SensorData"},
+		{"store table", "dynamodb:GetItem", "FleetHealth,GlobalConfig,GroupRegistry"},
 		// No RulesFeed: only the rules hash outlier check read the feed, and that check is gone (Santa's rules hash
-		// compares one Mac with itself across syncs, never Macs with each other).
-		fleetStatement{"store table", "dynamodb:Query", "GlobalRules,Machine#*"}.String(),
+		// compares one Mac with itself across syncs, never Macs with each other). MachineRules#* is for rule expiries;
+		// Machine#* does not cover it (a LeadingKeys StringLike pattern is a prefix of the whole key).
+		{"store table", "dynamodb:Query", "GlobalRules,Machine#*,MachineRules#*"},
+		// Rule expiries in the audit trail: put only.
+		{"store table", "dynamodb:PutItem", "Audit#*"},
+	} {
+		for _, name := range strings.Split(st.actions, ",") {
+			for _, key := range strings.Split(st.keys, ",") {
+				want = append(want, fleetStatement{st.resource, name, key}.String())
+			}
+		}
 	}
 	sort.Strings(got)
+	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("fleet role statements:\n  %s\nwant exactly:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
