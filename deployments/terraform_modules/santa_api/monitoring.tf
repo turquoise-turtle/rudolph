@@ -1,16 +1,17 @@
 #
-# CloudWatch alarms for what breaks syncing or loses events.
+# CloudWatch alarms for what breaks syncing, loses events or leaves a hole in the audit trail.
 #
 # Kept deliberately small for cost: ten alarms (nine when no event sink is configured). Seven alarm on AWS metrics,
 # which are published for free: api_5xx, api_4xx, lambda_errors and the four dynamodb_throttles alarms (reads and
 # writes of each table). Three alarm on metrics that metric filters extract from the Lambda logs: request_too_large,
 # lambda_timeouts and event_sink_failures (filters are free, each extracted metric is billed as one custom metric).
-# Alarms are billed per metric they evaluate: 33 in all here (the fleet job's own alarm, in fleet.tf, adds 2 when
-# alarm_sns_topic_arn is set), as lambda_errors sums one metric per function (7: the ranker included, the authoriser
-# and the fleet job left out), dynamodb_throttles sums each table with its indexes (20: the rule store and its
-# five indexes, the events table and its three, for reads and for writes) and api_4xx divides 4xx responses by
-# requests (2). At us-east-1 prices that is about 4.20 US dollars a month (3.80 without an event sink), independent of
-# fleet size, or 4.40 and 4.00 with the fleet job's alarm. Keep docs/costs.md and docs/deploy.md in step with this list.
+# Alarms are billed per metric they evaluate: 34 in all here (the fleet job's own alarm, in fleet.tf, adds 2 when
+# alarm_sns_topic_arn is set), as lambda_errors sums one metric per function (8: the ranker and the rule expiry
+# stream function included, the authoriser and the fleet job left out), dynamodb_throttles sums each table with its
+# indexes (20: the rule store and its five indexes, the events table and its three, for reads and for writes) and
+# api_4xx divides 4xx responses by requests (2). At us-east-1 prices that is about 4.30 US dollars a month (3.90
+# without an event sink), independent of fleet size, or 4.50 and 4.10 with the fleet job's alarm. Keep docs/costs.md,
+# docs/deploy.md and scripts/cost_grid.py in step with this list.
 #
 # Every alarm notifies var.alarm_sns_topic_arn when set, both when it fires and when it recovers.
 #
@@ -33,8 +34,9 @@ locals {
   }
 
   all_log_groups = merge(local.handler_log_groups, {
-    authorizer = module.rudolph_api_authorizer.log_group_name
-    ranker     = aws_cloudwatch_log_group.ranker.name
+    authorizer    = module.rudolph_api_authorizer.log_group_name
+    ranker        = aws_cloudwatch_log_group.ranker.name
+    expiry_stream = aws_cloudwatch_log_group.expiry_stream.name
   })
 
   # The functions lambda_errors watches. The authoriser is left out: it rejects a wrong token by returning the
@@ -54,6 +56,9 @@ locals {
     ruledownload = module.ruledownload_function.lambda_function_name
     postflight   = module.postflight_function.lambda_function_name
     ranker       = aws_lambda_function.ranker.function_name
+    # This alarm is how a rule expiry that could not be recorded pages: the handler returns an error when any record
+    # of a batch failed, so that the function needs no alarm and no custom metric of its own.
+    expiry_stream = aws_lambda_function.expiry_stream.function_name
   }
 
   # Event sinks are only in use when eventupload forwards events somewhere

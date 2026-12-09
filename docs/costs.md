@@ -50,7 +50,7 @@ Assumptions:
 * **Logs**: about 600 bytes of CloudWatch Logs per Lambda invocation (Rudolph's request line and a handler line or two, Lambda's START/END/REPORT lines, and CloudWatch's 26 bytes per log event), kept 30 days (`log_retention_in_days`). API Gateway execution logging is off.
 * **Data transfer out** to the Macs: about 5 KB a sync (TLS handshake with the certificate chain, and the three responses), counted in the API Gateway column.
 * **Events**: Santa's default upload setting in **monitor mode**, about 50 events a Mac a day (rudolph-web's `docs/data-layer-design.md`; replace it with your fleet's real figure from the eventupload logs). They do not depend on the sync interval: about 6 write units each (event item, its three index entries, its share of the day counter and machine marker) and, kept 90 days, about 2.7 KB of table storage each (the item and three indexes that project every attribute) plus point-in-time recovery of the item. Santa uploads blocked executions straight away but monitor mode's `ALLOW_UNKNOWN` executions at the next sync, so with events spread over 8 hours of use a day, the number of eventupload requests does depend on the interval (about 47, 31, 15 and 8 a Mac a day at 1, 10, 30 and 60 minutes). The column includes the unknown markers the fleet job reads (see [Fleet health and Lockdown readiness](#fleet-health-and-lockdown-readiness)), about 5% of it. In **lockdown mode** (about 5 events a Mac a day) the Events column is about a tenth of the figure shown.
-* **Fixed** (see [Fixed monthly costs](#fixed-monthly-costs)): US$9.40, US$10.20 and US$11.50 for 500, 2,000 and 5,000 Macs, with the ranker running hourly and the fleet job daily.
+* **Fixed** (see [Fixed monthly costs](#fixed-monthly-costs)): US$9.50, US$10.30 and US$11.60 for 500, 2,000 and 5,000 Macs, with the ranker running hourly and the fleet job daily.
 
 Unit prices used (us-east-1, on-demand, list):
 
@@ -71,18 +71,18 @@ Unit prices used (us-east-1, on-demand, list):
 
 | Rules | Interval | Requests/month | Lambda | API Gateway | DynamoDB | Logs | Events | Fixed | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
-| 1,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
-| 10,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.4 | **366** |
-| 100 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.4 | **51** |
-| 1,000 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.4 | **51** |
-| 10,000 | 10 min | 7.0 M | 3.6 | 26 | 5.7 | 2.1 | 4.9 | 9.4 | **51** |
-| 100 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
-| 1,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
-| 10,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.4 | **27** |
-| 100 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
-| 1,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
-| 10,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.4 | **21** |
+| 100 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.5 | **366** |
+| 1,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.5 | **366** |
+| 10,000 | 1 min | 66.4 M | 33 | 242 | 56 | 20 | 4.9 | 9.5 | **366** |
+| 100 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.5 | **51** |
+| 1,000 | 10 min | 7.0 M | 3.6 | 26 | 5.6 | 2.1 | 4.9 | 9.5 | **51** |
+| 10,000 | 10 min | 7.0 M | 3.6 | 26 | 5.7 | 2.1 | 4.9 | 9.5 | **51** |
+| 100 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.5 | **27** |
+| 1,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.5 | **27** |
+| 10,000 | 30 min | 2.4 M | 1.3 | 8.8 | 1.9 | 0.7 | 4.9 | 9.5 | **27** |
+| 100 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.5 | **21** |
+| 1,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.5 | **21** |
+| 10,000 | 60 min | 1.2 M | 0.6 | 4.4 | 1.0 | 0.4 | 4.9 | 9.5 | **21** |
 
 2,000 Macs, monitor mode, US$ a month:
 
@@ -94,8 +94,8 @@ Unit prices used (us-east-1, on-demand, list):
 | 100 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
 | 1,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
 | 10,000 | 10 min | 28.2 M | 14 | 103 | 23 | 8.5 | 20 | 10 | **178** |
-| 100 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **80** |
-| 1,000 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **80** |
+| 100 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **81** |
+| 1,000 | 30 min | 9.7 M | 5.0 | 35 | 7.6 | 2.9 | 20 | 10 | **81** |
 | 10,000 | 30 min | 9.7 M | 5.0 | 35 | 7.7 | 2.9 | 20 | 10 | **81** |
 | 100 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 10 | **55** |
 | 1,000 | 60 min | 4.9 M | 2.5 | 18 | 3.8 | 1.5 | 20 | 10 | **55** |
@@ -105,18 +105,18 @@ Unit prices used (us-east-1, on-demand, list):
 
 | Rules | Interval | Requests/month | Lambda | API Gateway | DynamoDB | Logs | Events | Fixed | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 11 | **3,345** |
-| 1,000 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 11 | **3,345** |
-| 10,000 | 1 min | 664 M | 331 | 2,192 | 562 | 201 | 49 | 11 | **3,346** |
-| 100 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 11 | **430** |
-| 1,000 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 11 | **430** |
-| 10,000 | 10 min | 70.4 M | 36 | 256 | 57 | 21 | 49 | 11 | **431** |
-| 100 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
-| 1,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
-| 10,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 11 | **187** |
-| 100 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 11 | **124** |
-| 1,000 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 11 | **124** |
-| 10,000 | 60 min | 12.2 M | 6.3 | 44 | 9.9 | 3.7 | 49 | 11 | **124** |
+| 100 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 12 | **3,346** |
+| 1,000 | 1 min | 664 M | 331 | 2,192 | 561 | 201 | 49 | 12 | **3,346** |
+| 10,000 | 1 min | 664 M | 331 | 2,192 | 562 | 201 | 49 | 12 | **3,346** |
+| 100 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 12 | **430** |
+| 1,000 | 10 min | 70.4 M | 36 | 256 | 56 | 21 | 49 | 12 | **430** |
+| 10,000 | 10 min | 70.4 M | 36 | 256 | 57 | 21 | 49 | 12 | **431** |
+| 100 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **187** |
+| 1,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **187** |
+| 10,000 | 30 min | 24.2 M | 13 | 88 | 19 | 7.3 | 49 | 12 | **188** |
+| 100 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 12 | **124** |
+| 1,000 | 60 min | 12.2 M | 6.3 | 44 | 9.6 | 3.7 | 49 | 12 | **124** |
+| 10,000 | 60 min | 12.2 M | 6.3 | 44 | 9.9 | 3.7 | 49 | 12 | **124** |
 
 Per sync this is about US$16 per million syncs: API Gateway about US$11 (US$10.50 for the 3 requests, about US$0.45 for data transfer out), DynamoDB about US$2.60, Lambda about US$1.50 and CloudWatch Logs about US$0.90. Above 333 million requests a month (about 2,500 Macs syncing every minute), API Gateway's lower tiers bring the per-sync cost down a little.
 
@@ -126,7 +126,7 @@ Takeaways:
 
 * API Gateway's per-request price is about two thirds of every sync-driven figure, followed by DynamoDB; at intervals of 30 minutes and more, the events table and the fixed items become a large share of a small bill.
 * The sync interval matters far more than the rule count: 1-minute syncs cost about 8 times as much as Santa's 10-minute default and 20 to 30 times as much as 60-minute syncs, while the rule count barely changes the total, because only the periodic clean syncs read the global rules: even 10,000 rules add less than a dollar a month at 5,000 Macs.
-* For most fleets, keep Santa's default of 10 minutes (about US$51, US$180 and US$430 a month for 500, 2,000 and 5,000 Macs if every Mac is always online, much less in practice), or 30 minutes (about US$27, US$80 and US$187) if a rule change or temporary mode may take up to half an hour to arrive; `santactl sync` applies a change at once on a Mac that needs it. Avoid 1 minute: it is Santa's minimum and costs about US$365, US$1,440 and US$3,345 a month for little gain.
+* For most fleets, keep Santa's default of 10 minutes (about US$51, US$180 and US$430 a month for 500, 2,000 and 5,000 Macs if every Mac is always online, much less in practice), or 30 minutes (about US$27, US$81 and US$187) if a rule change or temporary mode may take up to half an hour to arrive; `santactl sync` applies a change at once on a Mac that needs it. Avoid 1 minute: it is Santa's minimum and costs about US$365, US$1,440 and US$3,345 a month for little gain.
 
 ## Fixed monthly costs
 These do not depend on the sync interval, and apart from the ranker and the fleet job not on the number of Macs (us-east-1 list prices; `scripts/cost_grid.py` prints the ranker and fleet job figures for other fleet sizes, `--ranker-runs` and `--fleet-runs`):
@@ -134,9 +134,10 @@ These do not depend on the sync interval, and apart from the ranker and the flee
 | Item | US$ a month |
 |---|---|
 | 1 KMS customer managed key (DynamoDB tables); a Firehose sink created by Terraform adds a second | 1.00 |
-| CloudWatch alarms: 35 alarm metrics and 3 custom metrics (see [Throttling and Alarms](#throttling-and-alarms)); 4.00 without an event sink, and 0.20 less without `alarm_sns_topic_arn`, as the fleet job's alarm then does not exist | 4.40 |
+| CloudWatch alarms: 36 alarm metrics and 3 custom metrics (see [Throttling and Alarms](#throttling-and-alarms)); 4.10 without an event sink, and 0.20 less without `alarm_sns_topic_arn`, as the fleet job's alarm then does not exist | 4.50 |
 | Ranker, hourly (`rate(1 hour)`, 720 runs): 500 / 2,000 / 5,000 Macs in monitor mode | about 3.90 / 4.60 / 5.70 |
 | Fleet job, daily (`rate(1 day)`, about 30 runs), without its alarm: 500 / 2,000 / 5,000 Macs in monitor mode (a little less once Macs are in Lockdown; see [Fleet health and Lockdown readiness](#fleet-health-and-lockdown-readiness)) | about 0.03 / 0.12 / 0.31 |
+| Rule expiry stream function: one short invocation for each batch of machine rule rows deleted (by TTL or by an admin) and one write unit for each expiry recorded; nothing for any other write to the store table, as the event source mapping's filter drops those records before the function runs. DynamoDB bills a stream only for reads, and not for Lambda's, and TTL's deletes use no write capacity. It has no alarm of its own: its errors are one of the metrics of `lambda_errors`, counted in the row above | under 0.01 |
 | Ranker on weekdays in working hours only (for example `cron(0 8-18 ? * MON-FRI *)`: 11 runs a weekday, about 240 a month): 500 / 2,000 / 5,000 Macs | about 1.30 / 1.55 / 1.90 |
 | S3: the Lambda source bucket and its access logs | under 0.05 |
 | EventBridge schedule, SSM standard parameters, the cost budget | free |
@@ -161,9 +162,9 @@ The alarms are kept few and cheap: eleven alarms, or ten when no event sink is c
 
 * Eight alarm on metrics AWS publishes for free: `api_5xx`, `api_4xx`, `lambda_errors`, the four DynamoDB throttle alarms (`dynamodb_store_read_throttles`, `dynamodb_store_write_throttles`, `dynamodb_events_read_throttles` and `dynamodb_events_write_throttles`) and `fleet_job`, which is only created when `alarm_sns_topic_arn` is set.
 * Three alarm on metrics that metric filters extract from the Lambda logs: `request_too_large`, `lambda_timeouts` and `event_sink_failures`. The filters are free; each extracted metric is billed as one custom metric (3 in all, US$0.30 each a month).
-* Alarms are billed per metric they evaluate (US$0.10 each a month): 35 in all, as `lambda_errors` sums one metric per Rudolph function (7: the ranker included, the authoriser left out), the DynamoDB throttle alarms sum each table with each of its global secondary indexes, whose throttles DynamoDB reports separately (20: the rule store and its five indexes, and the events table and its three, once for reads and once for writes), `api_4xx` divides 4xx responses by requests (2) and `fleet_job` subtracts the fleet function's errors from its invocations (2).
+* Alarms are billed per metric they evaluate (US$0.10 each a month): 36 in all, as `lambda_errors` sums one metric per Rudolph function (8: the ranker and the rule expiry stream function included, the authoriser and the fleet job left out), the DynamoDB throttle alarms sum each table with each of its global secondary indexes, whose throttles DynamoDB reports separately (20: the rule store and its five indexes, and the events table and its three, once for reads and once for writes), `api_4xx` divides 4xx responses by requests (2) and `fleet_job` subtracts the fleet function's errors from its invocations (2).
 
-That is about US$4.40 a month in total at us-east-1 prices (US$4.00 without an event sink) (the same in many regions), independent of fleet size. Per-method API Gateway metrics and execution logging stay off, as they are billed per metric and per log line.
+That is about US$4.50 a month in total at us-east-1 prices (US$4.10 without an event sink) (the same in many regions), independent of fleet size. Per-method API Gateway metrics and execution logging stay off, as they are billed per metric and per log line.
 
 ## Optional access log and WAF
 Both are off by default and not counted in the estimates above (us-east-1 list prices; a Mac sends about 700 requests a day, 21,000 a month):
