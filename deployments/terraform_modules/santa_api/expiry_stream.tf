@@ -154,14 +154,16 @@ resource "aws_lambda_event_source_mapping" "expiry_stream" {
   # still in the table.
   starting_position = "LATEST"
 
-  # The handler names the records it could not record, so only those are retried, not the whole batch. If the
-  # function itself fails (a crash or a timeout), halving the batch finds the record that does it.
+  # The handler returns an error when a record could not be recorded, so that lambda_errors pages, and Lambda then
+  # retries the whole batch. Halving it on each retry narrows the retries down to the record that fails; the others
+  # are put again and refused, as their entries exist. The response type stays for the handler's list of failed
+  # records, which Lambda reads only from an invocation that returns no error.
   function_response_types        = ["ReportBatchItemFailures"]
   bisect_batch_on_function_error = true
 
   # Bounded: Lambda's default (-1) retries a failing record until it leaves the stream, a day later, and holds up
   # every later record of the shard until then. Ten tries outlast a passing fault; a record that fails them all is
-  # dropped, and each failed try has logged the line the rule_expiry_not_recorded alarm counts.
+  # dropped, and each failed try has counted in Errors and logged the record's details.
   maximum_retry_attempts = 10
 
   # The function is invoked only for deletes in a Mac's machine rules partition, not for every sync's writes. The

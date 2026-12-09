@@ -1,17 +1,17 @@
 #
 # CloudWatch alarms for what breaks syncing, loses events or leaves a hole in the audit trail.
 #
-# Kept deliberately small for cost: eleven alarms (ten when no event sink is configured). Seven alarm on AWS metrics,
+# Kept deliberately small for cost: ten alarms (nine when no event sink is configured). Seven alarm on AWS metrics,
 # which are published for free: api_5xx, api_4xx, lambda_errors and the four dynamodb_throttles alarms (reads and
-# writes of each table). Four alarm on metrics that metric filters extract from the Lambda logs: request_too_large,
-# lambda_timeouts, event_sink_failures and rule_expiry_not_recorded (filters are free, each extracted metric is billed
-# as one custom metric). Alarms are billed per metric they evaluate: 35 in all here (the fleet job's own alarm, in
-# fleet.tf, adds 2 when alarm_sns_topic_arn is set), as lambda_errors sums one metric per function (8: the ranker and
-# the rule expiry stream function included, the authoriser and the fleet job left out), dynamodb_throttles sums each
-# table with its indexes (20: the rule store and its five indexes, the events table and its three, for reads and for
-# writes) and api_4xx divides 4xx responses by requests (2). At us-east-1 prices that is about 4.70 US dollars a month
-# (4.30 without an event sink), independent of fleet size, or 4.90 and 4.50 with the fleet job's alarm. Keep
-# docs/costs.md, docs/deploy.md and scripts/cost_grid.py in step with this list.
+# writes of each table). Three alarm on metrics that metric filters extract from the Lambda logs: request_too_large,
+# lambda_timeouts and event_sink_failures (filters are free, each extracted metric is billed as one custom metric).
+# Alarms are billed per metric they evaluate: 34 in all here (the fleet job's own alarm, in fleet.tf, adds 2 when
+# alarm_sns_topic_arn is set), as lambda_errors sums one metric per function (8: the ranker and the rule expiry
+# stream function included, the authoriser and the fleet job left out), dynamodb_throttles sums each table with its
+# indexes (20: the rule store and its five indexes, the events table and its three, for reads and for writes) and
+# api_4xx divides 4xx responses by requests (2). At us-east-1 prices that is about 4.30 US dollars a month (3.90
+# without an event sink), independent of fleet size, or 4.50 and 4.10 with the fleet job's alarm. Keep docs/costs.md,
+# docs/deploy.md and scripts/cost_grid.py in step with this list.
 #
 # Every alarm notifies var.alarm_sns_topic_arn when set, both when it fires and when it recovers.
 #
@@ -56,8 +56,8 @@ locals {
     ruledownload = module.ruledownload_function.lambda_function_name
     postflight   = module.postflight_function.lambda_function_name
     ranker       = aws_lambda_function.ranker.function_name
-    # Handle reports failed records in its response and returns no error, so Errors counts only what stops the
-    # function itself: a crash, a timeout, a bad RUDOLPH_FLEET_MODE. Failed records have rule_expiry_not_recorded.
+    # This alarm is how a rule expiry that could not be recorded pages: the handler returns an error when any record
+    # of a batch failed, so that the function needs no alarm and no custom metric of its own.
     expiry_stream = aws_lambda_function.expiry_stream.function_name
   }
 
@@ -401,42 +401,4 @@ resource "aws_cloudwatch_metric_alarm" "event_sink_failures" {
   ok_actions    = local.alarm_actions
 
   depends_on = [aws_cloudwatch_log_metric_filter.event_sink_failures]
-}
-
-#
-# Rule expiries the stream function could not record. A record whose put fails is retried, but one that fails every
-# retry is lost for good: TTL has already deleted the row, so the daily job never sees it either. The handler logs one
-# line per failed record with the Mac, the rule and the error (expirystream.NotRecordedPhrase; keep the pattern below
-# in step with it), and every such line fires the alarm, so that the expiry can be noted by hand if no retry records
-# it (docs/fleet-health.md, "Rule expiries in the audit trail").
-#
-resource "aws_cloudwatch_log_metric_filter" "rule_expiry_not_recorded" {
-  name           = "${var.prefix}_rudolph_rule_expiry_not_recorded"
-  log_group_name = aws_cloudwatch_log_group.expiry_stream.name
-  pattern        = "\"rule expiry not recorded from the stream\""
-
-  metric_transformation {
-    name          = "RuleExpiryNotRecorded"
-    namespace     = local.alarm_metric_namespace
-    value         = "1"
-    default_value = "0"
-  }
-}
-
-resource "aws_cloudwatch_metric_alarm" "rule_expiry_not_recorded" {
-  alarm_name          = "${var.prefix}_rudolph_rule_expiry_not_recorded"
-  alarm_description   = "Rudolph's rule expiry stream function could not record a machine rule's expiry in the audit trail. If no retry records it, the entry is missing for good: the function's log has the Mac, the rule and the error."
-  namespace           = local.alarm_metric_namespace
-  metric_name         = "RuleExpiryNotRecorded"
-  statistic           = "Sum"
-  period              = 300
-  evaluation_periods  = 1
-  threshold           = 1
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  treat_missing_data  = "notBreaching"
-
-  alarm_actions = local.alarm_actions
-  ok_actions    = local.alarm_actions
-
-  depends_on = [aws_cloudwatch_log_metric_filter.rule_expiry_not_recorded]
 }

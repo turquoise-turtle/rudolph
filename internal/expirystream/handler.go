@@ -23,10 +23,11 @@ import (
 	"github.com/airbnb/rudolph/pkg/model/machinerules"
 )
 
-// NotRecordedPhrase is in the one line logged for each record whose expiry could not be recorded. The alarm
-// rule_expiry_not_recorded counts it through a metric filter on the function's log group (santa_api, monitoring.tf),
-// so changing it here without changing the filter silences the alarm. A record that fails every retry is lost for
-// good, because TTL has already deleted the row and the fleet job will never see it.
+// NotRecordedPhrase is in the one line logged for each record whose expiry could not be recorded, with the Mac, the
+// rule and the error. Nothing counts it: the failure pages through the lambda_errors alarm, because Handle returns
+// an error. The phrase is what the docs tell the operator to search the function's log group for, so changing it
+// here means changing docs/fleet-health.md and docs/deploy.md too. A record that fails every retry is lost for good,
+// because TTL has already deleted the row and the fleet job will never see it.
 const NotRecordedPhrase = "rule expiry not recorded from the stream"
 
 const (
@@ -55,11 +56,15 @@ func New(client Client, table string, now func() time.Time) *Handler {
 }
 
 // Handle records the expiry of each record that is TTL's delete of an expired machine rule and skips every other
-// record. It never returns an error, which would make Lambda retry the whole batch: a record that could not be
-// recorded is reported in BatchItemFailures instead, and the records after it are still processed. Reprocessing a
-// record is harmless, since the put is conditional on the entry not existing.
+// record. A record that could not be recorded does not stop the batch: the records after it are still processed,
+// and only then does Handle return an error. The error is deliberate. It is what Lambda counts in Errors, so the
+// lambda_errors alarm pages without the function needing an alarm and a custom metric of its own. With an error
+// Lambda gets no response, so it ignores BatchItemFailures and retries the whole batch, halved each time by the
+// mapping's bisect setting. That is harmless: the put is conditional on the entry not existing, so the records
+// already recorded are refused the second time.
 func (h *Handler) Handle(ctx context.Context, event events.DynamoDBEvent) (events.DynamoDBEventResponse, error) {
 	var resp events.DynamoDBEventResponse
+	var firstErr error
 	for _, record := range event.Records {
 		machineID, row, ok := h.expiry(record)
 		if !ok {
@@ -69,7 +74,13 @@ func (h *Handler) Handle(ctx context.Context, event events.DynamoDBEvent) (event
 			log.Printf("expirystream: %s: machine %s: rule %s: expired %s: %v", NotRecordedPhrase, machineID, row.SortKey,
 				time.Unix(row.ExpiresAfter, 0).UTC().Format(time.RFC3339), err)
 			resp.BatchItemFailures = append(resp.BatchItemFailures, events.DynamoDBBatchItemFailure{ItemIdentifier: record.Change.SequenceNumber})
+			if firstErr == nil {
+				firstErr = fmt.Errorf("machine %s: rule %s: %w", machineID, row.SortKey, err)
+			}
 		}
+	}
+	if firstErr != nil {
+		return resp, fmt.Errorf("expirystream: %d of the batch's %d records not recorded in the audit trail, the first: %w", len(resp.BatchItemFailures), len(event.Records), firstErr)
 	}
 	return resp, nil
 }
