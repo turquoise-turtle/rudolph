@@ -520,6 +520,8 @@ var tableRoles = map[string]*regexp.Regexp{
 	"eventupload":  regexp.MustCompile(`module\.eventupload_function\.lambda_role_arn\b`),
 	"ranker":       regexp.MustCompile(`aws_iam_role\.ranker\.arn\b`),
 	"fleet":        regexp.MustCompile(`aws_iam_role\.fleet\.arn\b`),
+	// The rule expiry stream function reads the store table's stream, which DynamoDB encrypts with the store key.
+	"expiry_stream": regexp.MustCompile(`aws_iam_role\.expiry_stream\.arn\b`),
 }
 
 var inlineLocalRef = regexp.MustCompile(`\blocal\.([A-Za-z0-9_]+)`)

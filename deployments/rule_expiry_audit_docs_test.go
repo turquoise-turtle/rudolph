@@ -49,7 +49,8 @@ func TestDocs_RuleExpireInTheCLIAuditTable(t *testing.T) {
 	}
 	requireMentions(t, "docs/cli.md's audit trail section", paragraphsWith(body, regexp.MustCompile("`rule\\.expire`|`system:fleet-job`")), []struct{ what, re string }{
 		{"that an expiry entry is dated at the expiry, not at the run", `(?i)dated at (the|its) (rule's )?expiry|at the time (the rule|it) expired|when the rule expired`},
-		{"that it is recorded up to a day late", `(?i)up to a day`},
+		// "Up to a day late" no longer holds: the stream function records the expiry when TTL deletes the row
+		// (rule_expiry_stream_docs_test.go).
 	})
 }
 
@@ -80,10 +81,9 @@ func TestDocs_RuleExpiryRecordedInRulesDoc(t *testing.T) {
 	}
 	requireMentions(t, "docs/rules.md, on rule.expire", para, []struct{ what, re string }{
 		{"that the daily fleet job records expiries", `(?i)fleet job`},
-		{"that an expiry is recorded up to a day late", `(?i)up to a day`},
 		{"that the entry is dated at the expiry", `(?i)dated at (the|its) (rule's )?expiry|at the time (the rule|it) expired|when the rule expired`},
 		{"the 7-day look-back", `(?i)\b7 days\b|\bseven days\b`},
-		{"that a row deleted by TTL before a run sees it is not recorded", `(?i)TTL[^.]*(before|not recorded|is not|never)|(deleted|deletes)[^.]*before[^.]*run`},
+		// A row TTL deletes before a run is now recorded by the stream function (rule_expiry_stream_docs_test.go).
 		{"that a rule overwritten by a new rule for the same target before a run is not recorded", `(?i)(overwritten|replaced)[^.]*(new|another) rule`},
 		{"that permanent rules and rules marked for removal are not recorded", `(?i)permanent`},
 	})
