@@ -57,6 +57,14 @@ resource "aws_dynamodb_table" "store" {
     enabled        = true
   }
 
+  # TTL's deletes are the only sign that a machine rule expired, so they are read from the table's stream by the rule
+  # expiry stream function (santa_api, expiry_stream.tf), which records them in the audit trail. Old images only: the
+  # deleted row is all the function reads, and no more of the table should flow through the stream than that.
+  # Enabling a stream updates the table in place. Changing the view type later does not: DynamoDB wants the stream
+  # disabled and enabled again, which gives it a new ARN and makes the function's event source mapping start over.
+  stream_enabled   = true
+  stream_view_type = "OLD_IMAGE"
+
   global_secondary_index {
     name = "SerialNum_DataType_MachineID"
     key_schema {

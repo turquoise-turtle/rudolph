@@ -2,8 +2,6 @@ package fleet
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -15,25 +13,26 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/airbnb/rudolph/pkg/model/audit"
+	"github.com/airbnb/rudolph/internal/ruleexpiry"
 	"github.com/airbnb/rudolph/pkg/model/machinerules"
-	"github.com/airbnb/rudolph/pkg/model/rules"
-	rudolphtypes "github.com/airbnb/rudolph/pkg/types"
 )
 
 // Rule expiries in the audit trail. A machine rule's expiry is no write: ruledownload stops serving the rule
-// (machinerules.MachineRuleRow.AppliesAt) and DynamoDB's TTL deletes the row days later, so nothing else records it.
-// The job walks every Mac anyway, so it reads each Mac's machine rules too and records the expiries it finds.
+// (machinerules.MachineRuleRow.AppliesAt) and DynamoDB's TTL deletes the row, in production less than two hours after
+// the expiry. The rule expiry stream function (internal/expirystream) records the expiry when that delete reaches the
+// store table's stream. The job is the backup for a stream outage: it walks every Mac anyway, so it reads each Mac's
+// machine rules too and records the expiries of the rows it still finds. Both put the entry internal/ruleexpiry
+// builds, so whichever comes second is refused and the trail holds one entry.
 
 const (
-	// ExpiryActor is the actor of the job's audit entries.
-	ExpiryActor = "system:fleet-job"
+	// ExpiryActor is the actor of the job's audit entries, shared with the stream function.
+	ExpiryActor = ruleexpiry.Actor
 	// ExpiryAction is the action of an entry recording that a machine rule expired.
-	ExpiryAction = "rule.expire"
+	ExpiryAction = ruleexpiry.Action
 
 	// expiryLookback is how long after its expiry a rule is still recorded. Runs are a day apart and one can fail, and
-	// TTL usually deletes a row within a few days, so a week covers the rows a run can still see without recording
-	// an expiry long past on every run for as long as a row lingers.
+	// TTL has no deadline for deleting a row, so a week covers the rows a run can still see without recording an
+	// expiry long past on every run for as long as a row lingers.
 	expiryLookback = 7 * 24 * time.Hour
 )
 
@@ -98,48 +97,28 @@ func (r *run) expiries(ctx context.Context, id string) {
 	}
 }
 
-// expiredWithin reports whether the rule ran out between from and now. A row marked for removal did not: an admin
-// removed it, and that was recorded when it happened.
+// expiredWithin reports whether the rule ran out between from and now. What counts as expired is the shared
+// predicate's decision, so the job and the stream function never disagree; only the look-back is the job's own.
 func expiredWithin(row machinerules.MachineRuleRow, from, now time.Time) bool {
-	if row.ExpiresAfter <= 0 || row.DeleteOnNextSync || row.Policy == rudolphtypes.RulePolicyRemove {
-		return false
-	}
-	return row.ExpiresAfter <= now.Unix() && row.ExpiresAfter >= from.Unix()
+	return ruleexpiry.Expired(row, now) && row.ExpiresAfter >= from.Unix()
 }
 
-// recordExpiry puts the entry for one expired rule and reports whether it was new. The entry is dated at the expiry,
-// so it sits in the trail where the rule ran out, between the Mac's other entries, not at the run up to a day later.
+// recordExpiry puts the shared entry for one expired rule and reports whether it was new.
 func (r *run) recordExpiry(ctx context.Context, id string, row machinerules.MachineRuleRow) (bool, error) {
-	at := time.Unix(row.ExpiresAfter, 0).UTC()
-	in, err := audit.PutItemInputAt(r.opts.StoreTable, audit.Entry{
-		Actor:   ExpiryActor,
-		Action:  ExpiryAction,
-		Target:  "machine:" + id,
-		Summary: rules.AuditSummary(row.RuleType, row.Identifier, row.Policy, "expired "+rules.AuditExpiryText(at)),
-	}, at, expiryKeySuffix(id, row.SortKey, row.ExpiresAfter))
+	in, err := ruleexpiry.PutItemInput(r.opts.StoreTable, id, row)
 	if err != nil {
 		return false, err
 	}
 	if _, err := r.opts.Client.PutItem(ctx, in); err != nil {
 		var exists *types.ConditionalCheckFailedException
 		if errors.As(err, &exists) {
-			// An earlier run recorded it. The job may not read the trail, so putting again is how it finds out.
+			// The stream function or an earlier run recorded it. The job may not read the trail, so putting again is
+			// how it finds out.
 			return false, nil
 		}
 		return false, err
 	}
 	return true, nil
-}
-
-// expiryKeySuffix is the part of the entry's sort key after the time. It is derived from what expired, not random,
-// so every run that sees the same expiry puts the same key and the conditional put keeps the first. A rule given a
-// new expiry, or replaced by a rule that expires at another time, gets another key. Two different expiries share a
-// key only if they fall in the same second and agree in 48 bits of a SHA-256; the second would then go unrecorded.
-func expiryKeySuffix(machineID, ruleSortKey string, expiresAfter int64) string {
-	h := sha256.New()
-	// Lengths keep the fields apart, whatever characters an identifier holds.
-	fmt.Fprintf(h, "%d:%s%d:%s%d", len(machineID), machineID, len(ruleSortKey), ruleSortKey, expiresAfter)
-	return hex.EncodeToString(h.Sum(nil)[:6])
 }
 
 func (r *run) expiryFailed(err error) {
@@ -154,7 +133,7 @@ func (r *run) expiryFailed(err error) {
 
 // err is the run's error when the snapshot was written but expiries were not recorded: the job's only alarm
 // counts Lambda Errors, so a run that lost audit entries must not end as a success. The next run records them, while
-// they are still within the look-back.
+// their rows are still there and within the look-back.
 func (c expiryCounts) err() error {
 	if c.failed == 0 {
 		return nil

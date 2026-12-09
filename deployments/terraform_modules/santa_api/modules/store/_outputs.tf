@@ -6,6 +6,12 @@ output "dynamodb_table_name" {
   value = aws_dynamodb_table.store.name
 }
 
+# The store table's stream of old images, read by the rule expiry stream function. The ARN ends in the stream's label
+# (its creation time), so it changes if the stream is ever disabled and enabled again.
+output "dynamodb_table_stream_arn" {
+  value = aws_dynamodb_table.store.stream_arn
+}
+
 output "events_dynamodb_table_name" {
   value = aws_dynamodb_table.events.name
 }

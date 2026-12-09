@@ -7,7 +7,7 @@ Once a day a Lambda of its own, the fleet job (`PREFIX_rudolph_fleet`, code in `
 
 The job writes its answers to the events table as a snapshot. A page view reads one pointer item and one bounded `Query`, never the fleet. Rudolph's sync never reads any of it. The item layouts are in [Events table](events-table.md#fleet-health-and-readiness-rows).
 
-On the same walk the job records the machine rules that expired in the audit trail, which nothing else does: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
+On the same walk the job records the machine rules that expired in the audit trail, as the backup for the rule expiry stream function, which records them when DynamoDB deletes their rows: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
 
 The figures are as old as the last run: up to a day with the default schedule. The pointer's `GeneratedAt` says when that was.
 
@@ -153,7 +153,7 @@ The sync token is shared by the fleet, and whoever holds it can already write se
 1. It reads the stale threshold, the group registry and the global configuration (three `GetItem` on the store table).
 2. It lists every Mac by paging the store table's `DataType_MachineID` index for sensor data rows. It never scans. Above `FLEET_MAX_MACS` it fails before writing anything.
 3. For each Mac, 32 at a time, it reads the Mac's configuration, sensor data, groups and sync state with one `Query` of the Mac's partition and, unless the Mac is Locked, its unknown markers with one `Query` limited to 1,001 rows. It then writes the Mac's rows with `BatchWriteItem`.
-4. For each of those Macs it also reads the machine rules, one `Query` of the Mac's `MachineRules#<machine id>` partition, and records a `rule.expire` entry in the audit trail for each rule that expired in the 7 days before the run: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
+4. For each of those Macs it also reads the machine rules, one `Query` of the Mac's `MachineRules#<machine id>` partition, and records a `rule.expire` entry in the audit trail for each rule that expired in the 7 days before the run and that the rule expiry stream function has not recorded already: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).
 5. The global rules' sort keys are read once, when the first Mac has an unknown binary to check. A fleet that is all in Lockdown never reads them.
 6. It writes the pointer, on the condition that the stored pointer is absent or names an older snapshot. Snapshot IDs sort by time.
 
@@ -168,20 +168,40 @@ The job's code shares Rudolph's own logic rather than restating it: the intended
 
 ### Rule expiries in the audit trail
 
-A machine rule's expiry is not a write. Rule download stops sending the rule once `ExpiresAfter` has passed, and DynamoDB's TTL deletes the row some days later, so nothing else records that a temporary rule ran out. The job walks every Mac anyway, so it records it:
+A machine rule's expiry is not a write. Rule download stops sending the rule once `ExpiresAfter` has passed, and DynamoDB's TTL deletes the row afterwards: it gives no deadline (its documentation says within a few days), and in production it took less than two hours, long before a daily run could find the row. Two things therefore record that a temporary rule ran out, and they write the same entry:
+
+- **The rule expiry stream function**, `PREFIX_rudolph_expiry_stream`, records it first. The store table has a stream of old images (`OLD_IMAGE`), and the function is invoked with the stream's records of deletes in `MachineRules#` partitions. When the delete is TTL's and the deleted rule had expired, it puts the entry, within moments of the delete.
+- **The fleet job** is the backup. It walks every Mac anyway, so it records the expiries of the rows TTL has not deleted yet. A stream keeps records for 24 hours, so after a longer outage of the function the job is what is left, for the rows that are still there.
+
+#### The stream function
+
+- **What invokes it.** An event source mapping on the store table's stream, filtered to `REMOVE` records whose old image is in a `MachineRules#` partition, so syncs and every other write to the table never run it. It starts at the newest record (`LATEST`) when it is created.
+- **What it records.** A record counts when it is a delete by TTL (the record's `userIdentity` is the service `dynamodb.amazonaws.com`; an admin's delete has none), the old image is a machine rule, and the rule had expired at the time of the delete: `ExpiresAfter` set and passed, not marked for removal. Everything else is skipped. Unlike the job it has no 7-day limit and does not need the Mac to have sensor data.
+- **Once only.** It puts the entry described below, which is the job's. If the entry exists, because the job or an earlier delivery of the record wrote it, DynamoDB refuses the put and the function counts that as done.
+- **A failed put.** The function reports the record to Lambda as failed and carries on with the rest of the batch. Lambda retries from that record, up to 10 times, and then drops it. Each failed try logs one line with the phrase `rule expiry not recorded from the stream`, the machine ID, the rule's sort key, the expiry and the error.
+- **The alarm.** `PREFIX_rudolph_rule_expiry_not_recorded` fires on any such line in 5 minutes. A record that fails every retry is lost for good: TTL has already deleted the row, so the job cannot record it either. When the alarm fires:
+  1. Search the function's log group, `/aws/lambda/PREFIX_rudolph_expiry_stream`, for `rule expiry not recorded from the stream`. Each line names the machine ID and the rule (its sort key, `<type>#<identifier>`), with the expiry and the error.
+  2. Check with `rudolph audit` whether a later retry recorded it: look for a `rule.expire` entry on that Mac at the logged expiry time.
+  3. If there is none, the expiry stays out of the trail. No command adds an audit entry, so note it by hand, from the logged details, wherever you keep such records, and fix the cause the error names.
+- **Its other alarms.** The function is in `lambda_errors` and `lambda_timeouts`: a crash, a timeout or a wrong `RUDOLPH_FLEET_MODE` shows there. A failed put does not, because the function reports it and returns no error.
+- **Permissions.** Its own role, `PREFIX_rudolph_expiry_stream_role`: `DescribeStream`, `GetRecords` and `GetShardIterator` on the store table's stream, `PutItem` on `Audit#*` for items without `ExpiresAfter`, and its own log group. It cannot read the table. It has no KMS statement, like the job, and is named with it among Rudolph's Lambdas in the store key's policy.
+
+#### The fleet job
+
 
 - **What is read.** One `Query` of the Mac's `MachineRules#<machine id>` partition on the store table, for every Mac the run walks, Locked or not. The partition is read to its end, page after page: a read cut short at a row limit would lose the expiries after it for good, because every later run would stop at the same row. Only admins write machine rules, so the partition is small.
-- **What is recorded.** One entry for each rule whose `ExpiresAfter` is at or before the run's time and no more than 7 days before it. The 7 days cover a run that failed and rows that TTL has not deleted yet. Permanent rules, rules not yet expired, rules that expired more than 7 days before the run, and rows marked for removal (`DeleteOnNextSync`, or policy `REMOVE`: the removal was recorded when an admin made it) are not recorded. Global and group rules never expire.
-- **The entry.** Actor `system:fleet-job`, action `rule.expire`, target `machine:<machine id>`, and a summary like `rule.add`'s: `SIGNINGID rule EQHXZ8M8AV:com.example.tool ALLOWLIST, expired 2026-11-21T04:11:11Z`. It is dated at the expiry, not at the run, so it appears up to a day late (longer after a failed run) but sits in the trail where the rule ran out, in line with the Mac's other entries and events.
-- **Once only.** The entry's sort key is the expiry time and 12 hex digits derived from the machine ID, the rule's key and `ExpiresAfter`, and the put is conditional (`attribute_not_exists`). A later run that still sees the row puts the same key, DynamoDB refuses it, and the job treats that refusal as "already recorded". The job cannot read the trail; it does not need to.
+- **What is recorded.** One entry for each rule whose `ExpiresAfter` is at or before the run's time and no more than 7 days before it. The 7 days cover a run that failed and rows that TTL has been slow to delete. Permanent rules, rules not yet expired, rules that expired more than 7 days before the run, and rows marked for removal (`DeleteOnNextSync`, or policy `REMOVE`: the removal was recorded when an admin made it) are not recorded. Global and group rules never expire.
+- **The entry.** Actor `system:fleet-job`, action `rule.expire`, target `machine:<machine id>`, and a summary like `rule.add`'s: `SIGNINGID rule EQHXZ8M8AV:com.example.tool ALLOWLIST, expired 2026-11-21T04:11:11Z`. It is dated at the expiry, not at the time it was written, so it appears late (when TTL deletes the row, or at the job's next run) but sits in the trail where the rule ran out, in line with the Mac's other entries and events.
+- **Once only.** The entry's sort key is the expiry time and 12 hex digits derived from the machine ID, the rule's key and `ExpiresAfter`, and the put is conditional (`attribute_not_exists`). A later run that still sees the row, and the stream function when TTL deletes it, put the same key, DynamoDB refuses it, and each treats that refusal as "already recorded". The job cannot read the trail; it does not need to.
 - **A failed audit write does not stop the run.** If the machine rules cannot be read or an audit entry cannot be written, the job logs `fleet: rule expiry not recorded in the audit trail: ...`, carries on, and still writes every row and the pointer. The run then returns an error naming the audit trail, so Lambda counts it in `Errors` and the alarm sees it. The next run records what was missed, as long as it is still within the 7 days.
 - **The log.** A run that found expiries logs `fleet: rule expiries: recorded=<n> already_recorded=<n> failed=<n>`.
 
 What is not recorded:
 
 - **Rules of a Mac the job does not walk.** The job lists Macs by their sensor data. A machine rule created for a Mac that never synced, or whose sensor data expired (90 days after its last sync), is not read, so its expiry is not recorded.
-- **A row deleted before a run sees it.** TTL usually takes a few days, but if it deletes an expired row before the next successful run, there is nothing left to read.
-- **A rule replaced before a run sees it.** `rudolph rule ...` for the same target and `rudolph rule update --expires` overwrite the row. If an expired rule is overwritten by a new rule, or given a new expiry, before a run, the old expiry is gone; the trail has the `rule.add` or `rule.update` that replaced it.
+- **A record the stream function never got or could not write.** TTL usually deletes a row before any run sees it, so the stream function is then the only writer. An expiry is lost if its record fails every retry (the alarm above), if the function or its event source mapping is out of action for more than the 24 hours a stream keeps records, or if TTL deleted the row in the minutes the mapping took to start reading after it was created.
+- **A rule deleted by something other than TTL.** `rudolph machine forget` deletes a Mac's machine rules, expired or not. That is not an expiry, and `machine.forget` is what the trail shows.
+- **A rule replaced before it is recorded.** `rudolph rule ...` for the same target and `rudolph rule update --expires` overwrite the row. If an expired rule is overwritten by a new rule, or given a new expiry, before TTL deletes it or a run sees it, the old expiry is gone; the trail has the `rule.add` or `rule.update` that replaced it.
 
 ### Permissions
 
@@ -207,7 +227,7 @@ The job has one alarm, `PREFIX_rudolph_fleet_job`: no successful run for `fleet_
 
 - It is built from Lambda's own `Invocations` and `Errors` for the function, summed per UTC day: a day counts as successful when invocations minus errors is at least 1. Failures, timeouts and running out of memory all count as errors, and a day without any invocation counts as a day without success.
 - It notifies `alarm_sns_topic_arn` when it fires and when it recovers, and **only exists when that topic is set**, unlike Rudolph's other alarms.
-- There are no alarms on stale or incomplete Macs, no metric filters and no custom metrics. The job is left out of `lambda_errors` and `lambda_timeouts`, so one failed night is silent: the lists are a day older and the web view shows their age.
+- There are no alarms on stale or incomplete Macs, and the job has no metric filters and no custom metrics. (The rule expiry stream function, a separate function, has its own alarm: see [Rule expiries in the audit trail](#rule-expiries-in-the-audit-trail).) The job is left out of `lambda_errors` and `lambda_timeouts`, so one failed night is silent: the lists are a day older and the web view shows their age.
 - It counts UTC days and assumes at least one run a day. With a schedule that skips days, such as weekdays only, set `fleet_alarm_days` above the longest gap or it fires every weekend.
 
 ### Running it by hand
@@ -237,5 +257,5 @@ About US$0.75 a month for 1,000 Macs in monitor mode and about US$0.30 once most
 
 - The markers are most of it in monitor mode: one write unit per unknown binary per upload.
 - The job costs about 3.5 read units and 2.5 write units a Mac a run in monitor mode, and about half a read unit and the same writes for a Mac Rudolph intends to lock, because its markers are not read. Both the marker writes and the job's reads fall as Macs move to Lockdown.
-- Reading each Mac's machine rules adds up to half a read unit a Mac a run for a Mac with few or none, the least a `Query` is billed: under US$0.01 a month for 1,000 Macs and about US$0.20 for 100,000. Each expiry recorded is one write unit, once, and each later run that sees the same row is refused one more; the entries are kept forever, at about 300 bytes each.
+- Reading each Mac's machine rules adds up to half a read unit a Mac a run for a Mac with few or none, the least a `Query` is billed: under US$0.01 a month for 1,000 Macs and about US$0.20 for 100,000. Each expiry recorded is one write unit, once, and each later run that sees the same row is refused one more; the entries are kept forever, at about 300 bytes each. The rule expiry stream function adds an invocation for each batch of deleted machine rule rows and nothing for other writes; its alarm and custom metric are about US$0.50 a month, counted in [costs.md](costs.md#throttling-and-alarms).
 - The schedule is the lever for the job's share: hourly runs would cost 24 times as much for lists that change slowly.

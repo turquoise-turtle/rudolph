@@ -19,6 +19,8 @@ module "rule_store" {
     module.eventupload_function.lambda_role_arn,
     aws_iam_role.ranker.arn,
     aws_iam_role.fleet.arn,
+    # Reads the store table's stream, which DynamoDB encrypts with the table's key, and puts audit entries.
+    aws_iam_role.expiry_stream.arn,
   ]
 
   # The sync Lambdas that read the store table and write its per-machine partitions. Health has its own, narrower

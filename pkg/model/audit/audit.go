@@ -1,14 +1,16 @@
 // Package audit is Rudolph's audit trail: who changed rules, configuration, groups or machines, when, and how.
 //
 // Every write the CLI makes records an entry (actor "cli:<OS user>@<host name>"), rudolph-web records its own with the
-// actor "web:<Entra user>", and the daily fleet job (internal/fleet) records the expiry of machine rules, which is no
-// write, with the actor "system:fleet-job". Entries are kept in the store table:
+// actor "web:<Entra user>", and the expiry of machine rules, which is no write, is recorded with the actor
+// "system:fleet-job" by the rule expiry stream function (internal/expirystream) and, as its backup, the daily fleet
+// job (internal/fleet). Entries are kept in the store table:
 //
 //	PK: Audit#<YYYY-MM-DD>                      one partition per UTC day
 //	SK: <unix nanoseconds, 19 digits>#<random>  sorts by time; the suffix keeps entries of the same instant apart
 //
-// The fleet job's entries are dated at the expiry, not at the run, and their suffix is derived from the rule instead
-// of random (PutItemInputAt), so a run that sees an expiry again does not record it twice.
+// The expiry entries are dated at the expiry, not at the time of writing, and their suffix is derived from the rule
+// instead of random (PutItemInputAt, called by internal/ruleexpiry), so a writer that sees an expiry again does not
+// record it twice.
 //
 // Entries never expire (they carry no ExpiresAfter), are written with a conditional put so one is never overwritten,
 // and are read with List, which queries day partitions from tomorrow (for writers whose clock runs ahead) back, at most

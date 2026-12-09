@@ -1,8 +1,9 @@
 #
 # Fleet job: a scheduled Lambda (once a day by default, see fleet_schedule_expression) that walks every Mac and
 # rebuilds the web view's fleet health lists and Lockdown readiness figures (a snapshot and one pointer in the events
-# table). On the same walk it records the machine rules that expired in the audit trail. Code: cmd/fleet,
-# internal/fleet. What the lists mean, limits and cost: docs/fleet-health.md.
+# table). On the same walk it records the machine rules that expired in the audit trail, as the backup for the rule
+# expiry stream function (expiry_stream.tf), which runs the same zip. Code: cmd/fleet, internal/fleet. What the lists
+# mean, limits and cost: docs/fleet-health.md.
 #
 # It publishes no metrics and sends no notifications. Its one alarm, fleet_job below, is built from Lambda's own
 # metrics, which cost nothing.
