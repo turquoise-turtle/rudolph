@@ -254,9 +254,9 @@ func TestDocs_CostsCountOneKMSKey(t *testing.T) {
 			t.Errorf("docs/costs.md's Fixed assumption still says US$%s, which counted two KMS keys:\n%s", old, fixed)
 		}
 	}
-	for _, now := range []string{"9.40", "10.20", "11.50"} {
+	for _, now := range []string{"9.90", "10.70", "12.00"} {
 		if !strings.Contains(fixed, "US$"+now) {
-			t.Errorf("docs/costs.md's Fixed assumption does not say US$%s (US$1 less, one KMS key):\n%s", now, fixed)
+			t.Errorf("docs/costs.md's Fixed assumption does not say US$%s (one KMS key; US$0.50 more since upgrade step 40 added the rule expiry stream alarm):\n%s", now, fixed)
 		}
 	}
 
@@ -349,8 +349,8 @@ func TestDocs_SmokeTestExpectsOneKMSKey(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimSpace(sourceRow), "| 13 |") {
 		t.Errorf("docs/smoke-test.md's Lambda source buckets row should count 13 resources (15 less the key and alias):\n%s", sourceRow)
 	}
-	if strings.Contains(smoke, "**N = 164**") || !strings.Contains(smoke, "**N = 162**") {
-		t.Error("docs/smoke-test.md's first plan should count N = 162 (164 less the source bucket's key and alias)")
+	if strings.Contains(smoke, "**N = 164**") || !strings.Contains(smoke, "**N = 171**") {
+		t.Error("docs/smoke-test.md's first plan should count N = 171 (164 less the source bucket's key and alias, plus the nine resources of upgrade step 40's rule expiry stream)")
 	}
 
 	if regexp.MustCompile(`(?i)two KMS customer managed keys`).MatchString(smoke) {
