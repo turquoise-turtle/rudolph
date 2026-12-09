@@ -1,18 +1,18 @@
 package deployments
 
 // A rule expiry the stream function failed to record, after every retry, is lost for good: TTL has already deleted
-// the row, so the fleet job cannot record it either. Every failed record therefore pages (owner decision, 2026-12-09):
-// the handler logs expirystream.NotRecordedPhrase (internal/expirystream) on one line per failed record, and santa_api
-// has, like its other log-based alarms (request_too_large, event_sink_failures):
+// the row, so the fleet job cannot record it either. Every failed record therefore pages. Owner decision on cost
+// (2026-12-09): through the existing lambda_errors alarm, not one of its own (a log metric filter's custom metric and
+// one more alarm were US$0.40 a month). The handler returns an error when a record failed, so Lambda counts the
+// invocation in Errors, and expiry_stream is among lambda_errors' functions (expiry_stream_test.go). It also logs
+// expirystream.NotRecordedPhrase (internal/expirystream) on one line per failed record, with the machine ID, the
+// rule's sort key and the error, for the operator to search for.
 //
-//   - aws_cloudwatch_log_metric_filter.rule_expiry_not_recorded on aws_cloudwatch_log_group.expiry_stream, pattern the
-//     phrase as one quoted term, metric in local.alarm_metric_namespace, value 1, default 0;
-//   - aws_cloudwatch_metric_alarm.rule_expiry_not_recorded, `${var.prefix}_rudolph_rule_expiry_not_recorded`: Sum over
-//     300 s, at least 1 in 1 period, missing data not breaching, notifying local.alarm_actions on alarm and recovery as
-//     lambda_errors does, and created whether or not a topic is set, as lambda_errors is.
-//
-// The docs name the alarm and say what to do: check with `rudolph audit` whether a later retry recorded the expiry,
-// and otherwise note it by hand from the logged details, since no command adds an audit entry.
+// There is no aws_cloudwatch_log_metric_filter or aws_cloudwatch_metric_alarm rule_expiry_not_recorded. The docs say
+// a failed expiry write shows as lambda_errors for the expiry stream function, that the error makes Lambda retry the
+// whole batch, and what to do: search the function's log group for the phrase, check with `rudolph audit` whether a
+// later retry recorded the expiry, and otherwise note it by hand from the logged details, since no command adds an
+// audit entry.
 
 import (
 	"go/ast"
@@ -68,83 +68,37 @@ func notRecordedPhrase(t *testing.T) string {
 	return ""
 }
 
-func TestExpiryStream_FailedRecordsAreAlarmed(t *testing.T) {
+func TestExpiryStream_FailedRecordsAlarmThroughLambdaErrors(t *testing.T) {
 	module := santaAPIModule(t)
-	phrase := notRecordedPhrase(t)
-
-	filter := oneBlock(t, module, "resource", "aws_cloudwatch_log_metric_filter", "rule_expiry_not_recorded")
-	for _, attr := range []string{"count", "for_each"} {
-		if _, ok := filter.Body.Attributes[attr]; ok {
-			t.Errorf("the rule_expiry_not_recorded filter has %s; it always exists, as the function does", attr)
+	notRecordedPhrase(t)
+	for _, typ := range []string{"aws_cloudwatch_log_metric_filter", "aws_cloudwatch_metric_alarm"} {
+		if n := len(blocks(module, "resource", typ, "rule_expiry_not_recorded")); n != 0 {
+			t.Errorf("santa_api has %s.rule_expiry_not_recorded; failed records page through lambda_errors (no custom metric or alarm of their own)", typ)
 		}
 	}
-	if got := attrSource(t, module, filter, "log_group_name"); got != "aws_cloudwatch_log_group.expiry_stream.name" {
-		t.Errorf("filter log_group_name = %s, want aws_cloudwatch_log_group.expiry_stream.name", got)
-	}
-	if got, _ := literal(filter.Body.Attributes["pattern"]); got != `"`+phrase+`"` {
-		t.Errorf("filter pattern %q, want the handler's phrase as one quoted term, %q", got, `"`+phrase+`"`)
-	}
-	mt := nested(filter, "metric_transformation")
-	if len(mt) != 1 {
-		t.Fatal("the filter has no metric_transformation")
-	}
-	metric, ok := literal(mt[0].Body.Attributes["name"])
-	if !ok || metric == "" {
-		t.Fatal("the filter's metric name is not a literal")
-	}
-	if strings.Contains(metric, "Fleet") {
-		t.Errorf("metric %s: the fleet job's one-alarm rule (fleet_test.go) refuses other metrics named Fleet", metric)
-	}
-	for attr, want := range map[string]string{"namespace": "local.alarm_metric_namespace", "value": `"1"`, "default_value": `"0"`} {
-		if got := attrSource(t, module, mt[0], attr); got != want {
-			t.Errorf("filter metric_transformation %s = %s, want %s", attr, got, want)
+	all := allText(t, santaAPI)
+	for _, gone := range []string{"rule_expiry_not_recorded", "RuleExpiryNotRecorded", notRecordedPhrase(t)} {
+		if strings.Contains(all, gone) {
+			t.Errorf("santa_api still mentions %q outside comments; the dedicated filter and alarm are dropped", gone)
 		}
 	}
-
-	alarm := oneBlock(t, module, "resource", "aws_cloudwatch_metric_alarm", "rule_expiry_not_recorded")
-	if _, ok := alarm.Body.Attributes["count"]; ok {
-		t.Error("the rule_expiry_not_recorded alarm has a count; like lambda_errors it exists with or without a topic")
-	}
-	if got := inlineLocals(t, module, attrSource(t, module, alarm, "alarm_name")); !strings.Contains(got, "var.prefix") || !strings.Contains(got, "_rudolph_rule_expiry_not_recorded") {
-		t.Errorf("alarm_name %s, want ${var.prefix}_rudolph_rule_expiry_not_recorded", got)
-	}
-	for attr, want := range map[string]string{
-		"namespace":           "local.alarm_metric_namespace",
-		"metric_name":         strconv.Quote(metric),
-		"statistic":           `"Sum"`,
-		"period":              "300",
-		"evaluation_periods":  "1",
-		"threshold":           "1",
-		"comparison_operator": `"GreaterThanOrEqualToThreshold"`,
-		"treat_missing_data":  `"notBreaching"`,
-	} {
-		if got := attrSource(t, module, alarm, attr); got != want {
-			t.Errorf("alarm %s = %s, want %s", attr, got, want)
+	for _, f := range blocks(module, "resource", "aws_cloudwatch_log_metric_filter") {
+		if strings.Contains(blockText(t, module, f), "aws_cloudwatch_log_group.expiry_stream") && f.Labels[1] != "lambda_timeouts" {
+			t.Errorf("metric filter %s reads the expiry stream function's log group; only lambda_timeouts should", f.Labels[1])
 		}
 	}
 	errorsAlarm := oneBlock(t, module, "resource", "aws_cloudwatch_metric_alarm", "lambda_errors")
-	for _, attr := range []string{"alarm_actions", "ok_actions"} {
-		got, want := attrSource(t, module, alarm, attr), attrSource(t, module, errorsAlarm, attr)
-		if got == "" || got != want {
-			t.Errorf("alarm %s = %q, want %q, as lambda_errors", attr, got, want)
-		}
-	}
-	if !strings.Contains(attrSource(t, module, alarm, "depends_on"), "aws_cloudwatch_log_metric_filter.rule_expiry_not_recorded") {
-		t.Error("the alarm does not depend on its metric filter")
-	}
-	desc := attrSource(t, module, alarm, "alarm_description")
-	if !regexp.MustCompile(`(?i)audit`).MatchString(desc) || !regexp.MustCompile(`(?i)expir`).MatchString(desc) {
-		t.Errorf("alarm_description %s does not say a rule expiry is missing from the audit trail", desc)
-	}
-	if strings.Contains(blockText(t, module, alarm), "Fleet") {
-		t.Error("the alarm's text says Fleet: the fleet job's one-alarm rule (fleet_test.go) refuses other alarms that do")
+	if fe := nested(errorsAlarm, "dynamic"); len(fe) == 0 || !strings.Contains(attrSource(t, module, fe[0], "for_each"), "local.error_alarm_function_names") {
+		t.Error("lambda_errors no longer sums local.error_alarm_function_names, which carries the expiry stream function")
 	}
 }
 
 // alarmFixChecks: how the operator recovers an expiry the stream lost.
 var alarmFixChecks = []struct{ what, re string }{
-	{"the alarm's name", `rule_expiry_not_recorded`},
+	{"that a failed expiry write shows as the lambda_errors alarm", "`?lambda_errors`?"},
+	{"that the function's error makes Lambda retry the whole batch", `(?i)(whole|entire) batch`},
 	{"the logged phrase to search for", ``}, // filled in with the phrase
+	{"to search the function's log group for it", `(?i)log group|Logs Insights`},
 	{"to check with `rudolph audit` whether a later retry recorded it", "`rudolph audit`"},
 	{"that no command adds an audit entry, so the expiry is noted by hand from the logged details", `(?i)(note|record|keep)[^.]*(by hand|manually|yourself|outside)|(by hand|manually)[^.]*(note|record)`},
 	{"that the logged line carries the machine ID, rule and error", `(?i)machine ID[^.]*(rule|sort key)|(rule|sort key)[^.]*machine ID`},
@@ -160,6 +114,9 @@ func requireAlarmFix(t *testing.T, where, text, phrase string) {
 		if !regexp.MustCompile(re).MatchString(text) {
 			t.Errorf("%s does not say %s", where, c.what)
 		}
+	}
+	if strings.Contains(text, "rule_expiry_not_recorded") {
+		t.Errorf("%s still names the dropped rule_expiry_not_recorded alarm", where)
 	}
 	if regexp.MustCompile("(?i)`rudolph audit (add|record|write)").MatchString(text) {
 		t.Errorf("%s names a `rudolph audit` subcommand that adds entries; the command only lists them", where)
@@ -188,11 +145,10 @@ func TestStreamDocs_AlarmInFleetHealth(t *testing.T) {
 	requireAlarmFix(t, "docs/fleet-health.md, Rule expiries in the audit trail", body, notRecordedPhrase(t))
 }
 
-func TestStreamDocs_AlarmListed(t *testing.T) {
-	if !lineWith(readDoc(t, "docs/deploy.md"), "^\\| `rule_expiry_not_recorded` \\|") {
-		t.Error("docs/deploy.md's alarm table has no row for `rule_expiry_not_recorded`")
-	}
-	if !strings.Contains(readDoc(t, "docs/costs.md"), "rule_expiry_not_recorded") {
-		t.Error("docs/costs.md does not count the rule_expiry_not_recorded alarm and its metric")
+func TestStreamDocs_NoDedicatedAlarm(t *testing.T) {
+	for _, doc := range []string{"docs/deploy.md", "docs/costs.md", "docs/fleet-health.md", "docs/smoke-test.md", "docs/cli.md", "docs/rules.md", "docs/architecture.md"} {
+		if strings.Contains(readDoc(t, doc), "rule_expiry_not_recorded") {
+			t.Errorf("%s still mentions the rule_expiry_not_recorded alarm, dropped for cost", doc)
+		}
 	}
 }

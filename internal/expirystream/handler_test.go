@@ -18,9 +18,13 @@ package expirystream_test
 //
 // Every other record is skipped, without a write and without a failure. A put refused because the entry exists
 // (ConditionalCheckFailedException: the fleet job or an earlier delivery wrote it) is success. Any other failed put
-// fails that record only: its SequenceNumber goes in BatchItemFailures (the event source mapping sets
-// ReportBatchItemFailures), the batch's other records are still processed, and Handle returns no error, since an
-// error would make Lambda retry the whole batch.
+// fails that record: its SequenceNumber goes in BatchItemFailures, the batch's other records are still processed, and
+// Handle returns a non-nil error once the batch is done (owner decision on cost, 2026-12-09: no alarm of its own). The
+// error is what makes Lambda count the invocation in Errors, so the existing lambda_errors alarm, which includes this
+// function, pages. With an error the Go runtime sends Lambda the error, not the response, so Lambda treats the batch as
+// failed and retries it whole (bisected, as the mapping sets bisect_batch_on_function_error) up to its retry limit;
+// records already recorded are put again and refused by the conditional put, so the retry is harmless. A batch
+// without a failed record returns a nil error.
 
 import (
 	"context"
@@ -193,11 +197,22 @@ func (c *fakeClient) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...
 
 var _ expirystream.Client = (*fakeClient)(nil)
 
+// handle runs a batch in which no put fails: no error.
 func handle(t *testing.T, c *fakeClient, event events.DynamoDBEvent) events.DynamoDBEventResponse {
 	t.Helper()
 	resp, err := expirystream.New(c, table, func() time.Time { return now }).Handle(ctx, event)
 	if err != nil {
-		t.Fatalf("Handle returned an error (%v): Lambda would retry the whole batch; a failed record belongs in BatchItemFailures", err)
+		t.Fatalf("Handle returned an error (%v) for a batch in which nothing failed: lambda_errors would page for nothing", err)
+	}
+	return resp
+}
+
+// handleFailing runs a batch in which a put fails: the error that makes Lambda count the invocation in Errors.
+func handleFailing(t *testing.T, c *fakeClient, event events.DynamoDBEvent) events.DynamoDBEventResponse {
+	t.Helper()
+	resp, err := expirystream.New(c, table, func() time.Time { return now }).Handle(ctx, event)
+	if err == nil {
+		t.Error("Handle returned no error although a record was not recorded: Lambda would not count it in Errors, and lambda_errors would not page")
 	}
 	return resp
 }
@@ -265,7 +280,7 @@ func TestHandle_EntryThatExistsIsSuccess(t *testing.T) {
 	}
 }
 
-// One failed put fails its record only; the records before and after it are still recorded.
+// One failed put fails its record, and the invocation; the records before and after it are still recorded.
 func TestHandle_FailedPutFailsThatRecordOnly(t *testing.T) {
 	first := ruleRow(machineID)
 	failing := ruleRow(otherMac)
@@ -280,7 +295,7 @@ func TestHandle_FailedPutFailsThatRecordOnly(t *testing.T) {
 		}
 		return nil
 	}}
-	resp := handle(t, c, batch(
+	resp := handleFailing(t, c, batch(
 		ttlRemove(t, "49600000000000000000000000001", first),
 		ttlRemove(t, "49600000000000000000000000002", failing),
 		ttlRemove(t, "49600000000000000000000000003", third),

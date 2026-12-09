@@ -1,11 +1,11 @@
 package expirystream_test
 
 // A record whose put fails is retried, but one that fails every retry is lost for good: TTL has already deleted the
-// row, so the fleet job never sees it either. Each failure must therefore page someone (owner decision, 2026-12-09).
-// The handler logs one line per failed record, through the standard library's log package, containing
-// expirystream.NotRecordedPhrase together with the machine ID, the rule's sort key and the error. A metric filter on
-// the function's log group matches the phrase, and the alarm rule_expiry_not_recorded fires on it
-// (deployments/expiry_stream_alarm_test.go). Records that are recorded, already recorded or skipped log no such line.
+// row, so the fleet job never sees it either. Each failure must therefore page someone (owner decisions, 2026-12-09):
+// Handle returns an error, which the existing lambda_errors alarm counts (no alarm of its own, for cost), and logs one
+// line per failed record, through the standard library's log package, containing expirystream.NotRecordedPhrase
+// together with the machine ID, the rule's sort key and the error, which the operator searches the log group for.
+// Records that are recorded, already recorded or skipped log no such line.
 
 import (
 	"bytes"
@@ -46,10 +46,10 @@ func linesWith(lines []string, phrase string) []string {
 
 func TestNotRecordedPhrase(t *testing.T) {
 	if expirystream.NotRecordedPhrase != "rule expiry not recorded from the stream" {
-		t.Errorf("NotRecordedPhrase %q, want %q: the alarm's metric filter matches it", expirystream.NotRecordedPhrase, "rule expiry not recorded from the stream")
+		t.Errorf("NotRecordedPhrase %q, want %q: the docs tell the operator to search the log for it", expirystream.NotRecordedPhrase, "rule expiry not recorded from the stream")
 	}
 	if strings.ContainsAny(expirystream.NotRecordedPhrase, "\"\n") {
-		t.Error("NotRecordedPhrase holds a quote or a newline; it is used as a quoted term in a CloudWatch Logs filter pattern")
+		t.Error("NotRecordedPhrase holds a quote or a newline; the docs quote it as a CloudWatch Logs search term")
 	}
 }
 
@@ -66,7 +66,7 @@ func TestHandle_FailedRecordLogsOneLineWithItsDetails(t *testing.T) {
 		}
 		return nil
 	}}
-	lines := captured(t, func() { handle(t, c, batch(ttlRemove(t, "1", ok), ttlRemove(t, "2", failing))) })
+	lines := captured(t, func() { handleFailing(t, c, batch(ttlRemove(t, "1", ok), ttlRemove(t, "2", failing))) })
 	got := linesWith(lines, expirystream.NotRecordedPhrase)
 	if len(got) != 1 {
 		t.Fatalf("%d lines with %q, want exactly 1 for the one failed record:\n%s", len(got), expirystream.NotRecordedPhrase, strings.Join(lines, "\n"))
