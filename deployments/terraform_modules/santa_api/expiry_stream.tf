@@ -57,15 +57,15 @@ resource "aws_iam_role_policy" "expiry_stream_logs" {
 # DynamoDB, and names this role among the Lambdas when store_kms_key_user_arns narrows it.
 data "aws_iam_policy_document" "expiry_stream" {
   # What Lambda's poller needs to read the stream, on this stream only. The role's policies are not the managed
-  # AWSLambdaDynamoDBExecutionRole, which allows these on every stream of the account. That policy also lists
-  # dynamodb:ListStreams, left out here: it has no resource type, so it can only be granted on "*", and Lambda is given
-  # the stream's ARN, so it has nothing to list. AWS's own instructions for a stream policy that lets a Lambda of
-  # another account read the stream name these three actions and no other.
+  # AWSLambdaDynamoDBExecutionRole, which allows these on every stream of the account. dynamodb:ListStreams has no
+  # resource type, so on the stream's ARN it may grant nothing, but AWS's own example policy for a Lambda reading a
+  # DynamoDB stream lists it on the stream, and an event source mapping that cannot be created is a failed deploy.
   statement {
     actions = [
       "dynamodb:DescribeStream",
       "dynamodb:GetRecords",
       "dynamodb:GetShardIterator",
+      "dynamodb:ListStreams",
     ]
 
     resources = [
