@@ -29,19 +29,21 @@ cd "$DIR"
 rm -rf $BUILD_DIR
 
 # Do the build things
+# CGO_ENABLED=0: a build on a Linux host would otherwise link the bootstrap against that host's C library, which can be
+# newer than the one in the provided.al2023 runtime. Cross-compiling from a Mac already leaves cgo off.
 echo "*** compiling application binaries... ***"
 
 echo "  compiling api in linux:arm64..."
-GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_API/bootstrap $APPS_DIR/api
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_API/bootstrap $APPS_DIR/api
 
 echo "  compiling authorizer in linux:arm64..."
-GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_AUTHORIZER/bootstrap $APPS_DIR/authorizer
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_AUTHORIZER/bootstrap $APPS_DIR/authorizer
 
 echo "  compiling ranker in linux:arm64..."
-GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_RANKER/bootstrap $APPS_DIR/ranker
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_RANKER/bootstrap $APPS_DIR/ranker
 
 echo "  compiling fleet in linux:arm64..."
-GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_FLEET/bootstrap $APPS_DIR/fleet
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o $LINUX_BUILD_DIR_FLEET/bootstrap $APPS_DIR/fleet
 
 if [ "$(uname)" == "Darwin" ]; then
     echo "  compiling cross-compatible macOS cli..."

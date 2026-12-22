@@ -6,7 +6,7 @@ This is a fork of [airbnb/rudolph](https://github.com/airbnb/rudolph), maintaine
 
 What's different:
 
-- **Santa 2026.8 or newer.** Rudolph speaks the public sync protocol of Santa 2026.8 and 2026.9 (2026.10 and 2026.11 use the same protocol). Older Santa releases cannot sync, except 2025.12 on macOS 13 Macs, for basic sync only. Every Mac also needs a sync token, which Santa sends as a header (`SyncExtraHeaders`). See [configuring Santa](docs/configuring-santa.md).
+- **Santa 2026.8 or newer.** Rudolph speaks the public sync protocol of Santa 2026.8 and 2026.9 (2026.10 and 2026.11 work too: the sync protocol is unchanged since 2026.9). Older Santa releases cannot sync, except 2025.12 on macOS 13 Macs, for basic sync only. Every Mac also needs a sync token, which Santa sends as a header (`SyncExtraHeaders`). See [configuring Santa](docs/configuring-santa.md).
 - **Input handling.** The sync handlers refuse malformed, oversized or forged requests before doing any work: bodies over 6 MiB after decompression and uploads with more than 10,000 array elements or 200,000 JSON values (413), null bodies (400), and forged rule download cursors (400 or 409). Executions whose file hash is not a SHA-256 are dropped rather than stored. See [the sync protocol](docs/sync.md).
 - **Terminal escapes.** The CLI prints control, bidirectional, zero-width and other invisible characters as visible escapes when it shows values that Macs report or that are stored in the tables, so a crafted file name or path cannot change what an operator sees. Group names cannot contain invisible format characters.
 - **Upgrade steps.** The Terraform configuration and the Lambda handlers have changed in many ways, including least-privilege IAM, a separate events table, an audit trail and fleet health. [Upgrading an Existing Deployment](docs/deploy.md#upgrading-an-existing-deployment) describes each change as a numbered step.
@@ -41,7 +41,7 @@ sophisticated environments.
 
 More information can be found in our [primer on Lockdown](/docs/lockdown.md).
 
-Rudolph requires Santa 2026.8 or newer and is tested with 2026.8 and 2026.9; Santa 2025.12 is supported for macOS 13 Macs only, with limits (see [configuring Santa](docs/configuring-santa.md)).
+Rudolph requires Santa 2026.8 or newer and is tested with 2026.8 and 2026.9. Santa 2026.10 and 2026.11 work too: their sync protocol is unchanged since 2026.9 (Santa 2026.11's new CEL field `env_values` needs Macs on 2026.11). Santa 2025.12 is supported for macOS 13 Macs only, with limits (see [configuring Santa](docs/configuring-santa.md)).
 
 
 # Deployment
