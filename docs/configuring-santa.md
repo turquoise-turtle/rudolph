@@ -1,7 +1,7 @@
 # Deploying Santa Agents
 For reference, it's recommended to read over how to [configure Santa](https://northpole.dev/configuration/keys/).
 
-Rudolph requires **Santa 2026.8 or newer**, and is tested with Santa 2026.8 and 2026.9. Santa 2025.12, the last release for macOS 13, is supported only for macOS 13 Macs, for basic sync, with these limits:
+Rudolph requires **Santa 2026.8 or newer**, and is tested with Santa 2026.8 and 2026.9. Santa 2026.10 and 2026.11 work too: their sync protocol is unchanged since 2026.9 (northpolesec/protos `sync/v1.proto` is identical at the commits 2026.9, 2026.10 and 2026.11 build with). Santa 2025.12, the last release for macOS 13, is supported only for macOS 13 Macs, for basic sync, with these limits:
 
 - Santa 2025.12 compiles a path regex as it receives it, so an empty one would match every path. Where no allowed or blocked path regex is configured, it gets a regex that never matches, `(?!x)x`, instead of the empty string that clears the regex on newer releases. A configured regex is sent unchanged.
 - Santa 2025.12 does not know the `SILENT_GUI_BLOCKLIST` and `SILENT_TTY_BLOCKLIST` policies (they arrived in 2026.6) and would skip such a rule, leaving the binary unblocked, so those rules are sent to it as `SILENT_BLOCKLIST`: the binary is blocked without any notification.

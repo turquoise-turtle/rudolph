@@ -41,7 +41,7 @@ sophisticated environments.
 
 More information can be found in our [primer on Lockdown](/docs/lockdown.md).
 
-Rudolph requires Santa 2026.8 or newer and is tested with 2026.8 and 2026.9; Santa 2025.12 is supported for macOS 13 Macs only, with limits (see [configuring Santa](docs/configuring-santa.md)).
+Rudolph requires Santa 2026.8 or newer and is tested with 2026.8 and 2026.9. Santa 2026.10 and 2026.11 work too: their sync protocol is unchanged since 2026.9 (Santa 2026.11's new CEL field `env_values` needs Macs on 2026.11). Santa 2025.12 is supported for macOS 13 Macs only, with limits (see [configuring Santa](docs/configuring-santa.md)).
 
 
 # Deployment
