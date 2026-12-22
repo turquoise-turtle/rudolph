@@ -1,4 +1,23 @@
 # Rudolph
+
+## About this fork
+
+This is a fork of [airbnb/rudolph](https://github.com/airbnb/rudolph), maintained separately. It is not a drop-in update of Airbnb's release: the sync protocol, the infrastructure and the CLI have all changed.
+
+What's different:
+
+- **Santa 2026.8 or newer.** Rudolph speaks the public sync protocol of Santa 2026.8 and 2026.9 (2026.10 and 2026.11 use the same protocol). Older Santa releases cannot sync, except 2025.12 on macOS 13 Macs, for basic sync only. Every Mac also needs a sync token, which Santa sends as a header (`SyncExtraHeaders`). See [configuring Santa](docs/configuring-santa.md).
+- **Input handling.** The sync handlers refuse malformed, oversized or forged requests before doing any work: bodies over 6 MiB after decompression and uploads with more than 10,000 array elements or 200,000 JSON values (413), null bodies (400), and forged rule download cursors (400 or 409). Executions whose file hash is not a SHA-256 are dropped rather than stored. See [the sync protocol](docs/sync.md).
+- **Terminal escapes.** The CLI prints control, bidirectional, zero-width and other invisible characters as visible escapes when it shows values that Macs report or that are stored in the tables, so a crafted file name or path cannot change what an operator sees. Group names cannot contain invisible format characters.
+- **Upgrade steps.** The Terraform configuration and the Lambda handlers have changed in many ways, including least-privilege IAM, a separate events table, an audit trail and fleet health. [Upgrading an Existing Deployment](docs/deploy.md#upgrading-an-existing-deployment) describes each change as a numbered step.
+
+Moving an existing Airbnb deployment over:
+
+1. **Upgrade your Macs to Santa 2026.8 or newer first.** Older releases cannot sync with this fork.
+2. **Switch your checkout to this fork**, either with `git remote set-url origin https://github.com/turquoise-turtle/rudolph.git` and a fetch, or with a new clone. Keep your environment directory under `deployments/environments/` and its Terraform state.
+3. **Work through [Upgrading an Existing Deployment](docs/deploy.md#upgrading-an-existing-deployment) in order, from step 0.** Always deploy code and infrastructure together with `make deploy`. Push the sync token's configuration profile to your Macs only after the new build is deployed: Macs keep enforcing their rules but cannot sync until they have it.
+4. **Check the deployment** with the [smoke test](docs/smoke-test.md).
+
 Rudolph is the control server counterpart of [Santa](https://github.com/northpolesec/santa), and is used to rapidly deploy configurations to Santa agents.
 
 Rudolph is built in Amazon Web Services, and utilizes exclusively serverless components to reduce operational burden. It is designed to be fast, easy-to-use, low-maintenance, and cost-conscious.
